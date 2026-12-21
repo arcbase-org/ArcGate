@@ -10,7 +10,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 const WHO: &str = "init";
-const SERVICES: [&str; 7] = ["netd", "dhcpd", "dnsd", "httpd", "timed", SCREEN, SERIAL];
+pub const SERVICES: [&str; 7] = ["netd", "dhcpd", "dnsd", "httpd", "timed", SCREEN, SERIAL];
 /// Interactive sessions; they survive an `apply`.
 const SCREEN: &str = "screen";
 const SERIAL: &str = "serial";
@@ -197,6 +197,12 @@ pub fn run() -> io::Result<()> {
     let mut watchdog = fs::OpenOptions::new().write(true).open("/dev/watchdog").ok();
     start_all(&mut services, false);
     sys::log(WHO, sys::INFO, &format!("arcgate {} up", env!("CARGO_PKG_VERSION")));
+    // A serial-only image boots without `quiet` so the whole boot shows on the
+    // port. From here on, keep routine messages off the console: they would
+    // interleave with the prompt ('follow' and 'monitor' show them).
+    if !fs::read_to_string("/proc/cmdline").unwrap_or_default().contains("loglevel=") {
+        let _ = fs::write("/proc/sys/kernel/printk", "4");
+    }
 
     loop {
         if let Some(w) = &mut watchdog {

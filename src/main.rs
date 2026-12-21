@@ -10,6 +10,7 @@ mod dhcpd;
 mod dns;
 mod http;
 mod init;
+mod monitor;
 mod netd;
 mod netlink;
 mod nft;
@@ -30,10 +31,12 @@ fn main() {
         Some("httpd") => http::run(),
         Some("timed") => timed::run(),
         Some("screen") => console::run("/dev/tty1"),
-        Some("serial") => console::run("/dev/ttyS0"),
+        Some("serial") => console::run(&console::serial_device()),
         Some("check") => check(std::env::args().nth(2)),
+        // Also handy on a development machine, against its own interfaces.
+        Some("monitor") => monitor::run(),
         _ => {
-            eprintln!("arcgate {}\nusage: arcgate check <config-dir>", env!("CARGO_PKG_VERSION"));
+            eprintln!("arcgate {}\nusage: arcgate check <config-dir> | arcgate monitor", env!("CARGO_PKG_VERSION"));
             std::process::exit(2);
         }
     };
