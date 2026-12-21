@@ -1,0 +1,15 @@
+config dnsmasq
+	option domain 'lan'
+	option cachesize '4096'
+	# Drop public DNS answers that point into private address space.
+	option rebind_protection '1'
+
+config dhcp 'lan'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+
+# config host
+#	option name 'nas'
+#	option mac '02:00:00:00:00:01'
+#	option ip '192.168.1.10'

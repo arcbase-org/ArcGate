@@ -1,0 +1,19 @@
+# First NIC is the LAN, second is the WAN (same convention as OpenWrt x86).
+config interface 'lan'
+	option proto 'static'
+	option ipaddr '192.168.1.1'
+	option netmask '255.255.255.0'
+	# Bridge ports. Leave out to bridge every NIC that is not the WAN device.
+	# list ports 'eth0'
+
+config interface 'wan'
+	option device 'eth1'
+	option proto 'dhcp'
+	# option proto 'static'
+	# option ipaddr '203.0.113.2'
+	# option netmask '255.255.255.0'
+	# option gateway '203.0.113.1'
+	# list dns '9.9.9.9'
+	# option peerdns '0'
+	# Upload shaping with CAKE, in kbit/s. Set to ~95% of the line rate.
+	# option upload '19000'

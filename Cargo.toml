@@ -1,0 +1,19 @@
+[package]
+name = "arcgate"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.83"
+description = "A router OS whose entire userspace is one Rust binary"
+publish = false
+
+[dependencies]
+libc = "0.2"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

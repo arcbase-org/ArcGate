@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ArcGate</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f5;--fg:#17211e;--dim:#5d6b66;--line:#cfd8d4;--panel:#fff;--accent:#0b6e4f;--on:#fff;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#101614;--fg:#e3ebe8;--dim:#93a39d;--line:#2a3531;--panel:#17201d;--accent:#5cc9a0;--on:#0b1411;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:60rem;margin:0 auto;padding:1.25rem 1rem 4rem}
+header{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:.75rem;margin-bottom:1.5rem}
+h1{font-size:1.25rem;margin:0}h2{font-size:1rem;margin:2rem 0 .5rem}
+nav{display:flex;gap:.25rem;margin-left:auto}
+button{font:inherit;padding:.4rem .8rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.main,button[aria-current=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.45rem .75rem .45rem 0;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;color:var(--dim)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.5rem;margin:0}dt{color:var(--dim)}dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+textarea{width:100%;height:26rem;font:13px/1.55 ui-monospace,monospace;tab-size:4;padding:.75rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);resize:vertical}
+input{font:inherit;padding:.45rem .6rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);width:100%;max-width:20rem}
+form{display:grid;gap:.6rem;justify-items:start}
+.row{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0}
+#msg{min-height:1.5rem;margin:.5rem 0}.bad{color:var(--bad)}.dim{color:var(--dim)}
+[hidden]{display:none!important}
+</style>
+<main>
+<header><h1 id="host">ArcGate</h1><span id="ver" class="dim"></span>
+<nav id="nav" hidden><button data-tab="status">Status</button><button data-tab="config">Configuration</button><button data-tab="system">System</button></nav></header>
+<div id="msg" role="status"></div>
+
+<section id="login" hidden><form>
+<label for="pw" id="pwl">Password</label><input id="pw" type="password" minlength="8" required>
+<button class="main" id="pwb">Log in</button></form></section>
+
+<section id="status" hidden>
+<h2>Internet</h2><dl id="wan"></dl>
+<h2>Interfaces</h2><div class="wrap"><table><thead><tr><th>Name<th>Role<th>Link<th>Receiving<th>Sending<th>Received<th>Sent</thead><tbody id="ifs"></tbody></table></div>
+<h2>Devices</h2><div class="wrap"><table><thead><tr><th>Name<th>Address<th>MAC<th>Lease left</thead><tbody id="leases"></tbody></table></div>
+<h2>Router</h2><dl id="sys"></dl>
+</section>
+
+<section id="config" hidden>
+<div class="row" id="files"></div>
+<textarea id="text" spellcheck="false" aria-label="Configuration file"></textarea>
+<div class="row"><button id="save">Save</button><button id="apply" class="main">Save and apply</button></div>
+<p class="dim" id="hint"></p>
+</section>
+
+<section id="system" hidden>
+<h2>Change password</h2><form id="chpw"><label for="npw">New password (at least 8 characters)</label><input id="npw" type="password" minlength="8" autocomplete="new-password" required><button>Change password</button></form>
+<h2>Session</h2><div class="row"><button id="logout">Log out everywhere</button><button id="reboot">Reboot router</button></div>
+</section>
+</main>
+<script>
+const $=i=>document.getElementById(i),FILES=['network','dhcp','firewall','system','blocklist'];
+let setup=false,file='network',saved='',last=null,timer;
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+async function api(method,path,body){
+  const r=await fetch('/api/'+path,{method,body,headers:method==='GET'?{}:{'X-ArcGate':'1'}});
+  const t=await r.text();
+  if(r.ok)return t;
+  if(r.status===401&&path!=='login')start();
+  let e=t;try{e=JSON.parse(t).error}catch{}
+  throw Error(e);
+}
+const run=f=>async e=>{e?.preventDefault();try{await f()}catch(x){say(x.message||'The router did not answer',true)}};
+const size=n=>{let u=0;while(n>=1000&&u<4){n/=1000;u++}return n.toFixed(u&&n<100?1:0)+' '+['B','kB','MB','GB','TB'][u]};
+const rate=n=>{n*=8;let u=0;while(n>=1000&&u<3){n/=1000;u++}return n.toFixed(u&&n<100?1:0)+' '+['bit/s','kbit/s','Mbit/s','Gbit/s'][u]};
+const dur=s=>s>=86400?Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h':s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+s%60+' s';
+// Values are only ever inserted as text: host names come from untrusted devices.
+const list=(el,o)=>el.replaceChildren(...Object.entries(o).flatMap(([k,v])=>[['dt',k],['dd',v]].map(([t,x])=>Object.assign(document.createElement(t),{textContent:x}))));
+const rows=(el,data,none)=>el.replaceChildren(...(data.length?data:[[none]]).map(r=>{const tr=document.createElement('tr');for(const c of r)tr.insertCell().textContent=c;if(!data.length)tr.cells[0].colSpan=9;return tr}));
+async function refresh(){
+  const s=JSON.parse(await api('GET','status')),now=performance.now(),w=s.wan,q=s.dns_hits+s.dns_misses;
+  $('host').textContent=s.hostname;$('ver').textContent='ArcGate '+s.version;document.title=s.hostname+' – ArcGate';
+  list($('wan'),w.ip?{Address:w.ip+'/'+w.prefix,Gateway:w.gateway||'none',DNS:w.dns.join(', ')||'none'}:{State:'Not connected'});
+  rows($('ifs'),s.interfaces.map(i=>{const p=last?.s.interfaces.find(x=>x.name===i.name),t=p&&(now-last.now)/1000,d=k=>p?rate(Math.max(0,i[k]-p[k])/t):'…';
+    return[i.name,i.role.toUpperCase()||'unused',i.up?(i.speed>0?i.speed+' Mbit/s':'up'):'down',d('rx'),d('tx'),size(i.rx),size(i.tx)]}),'No network cards found');
+  rows($('leases'),s.leases.map(l=>[l.name||'unnamed',l.ip,l.mac,dur(l.left)]),'No device has asked for an address yet');
+  list($('sys'),{'LAN address':s.lan_ip,Uptime:dur(s.uptime),Load:s.load,Memory:size((s.mem_total_kb-s.mem_free_kb)*1024)+' of '+size(s.mem_total_kb*1024)+' used',Connections:s.conntrack+' of '+s.conntrack_max,'DNS cache':q?Math.round(100*s.dns_hits/q)+'% of '+q+' queries':'no queries yet',Kernel:s.kernel});
+  last={s,now};
+}
+const dirty=()=>$('text').value!==saved;
+async function open_(f){
+  if(dirty()&&!confirm('Discard unsaved changes to '+file+'?'))return;
+  const t=await api('GET','config/'+f);file=f;$('text').value=saved=t;say('');
+  for(const b of $('files').children)b.setAttribute('aria-current',b.textContent===f);
+  $('hint').textContent=f==='blocklist'?'One domain per line, or a hosts file. Subdomains are blocked too.':'UCI syntax, as in OpenWrt. The file is checked before it is saved.';
+}
+async function save(){await api('PUT','config/'+file,$('text').value);saved=$('text').value;say('Saved '+file+'.')}
+function tab(t){
+  clearInterval(timer);
+  for(const s of['login','status','config','system'])$(s).hidden=s!==t;
+  for(const b of $('nav').children)b.setAttribute('aria-current',b.dataset.tab===t);
+  $('nav').hidden=t==='login';say('');
+  if(t==='status'){const f=run(refresh);f();timer=setInterval(f,2000)}
+  if(t==='config'&&!dirty())run(()=>open_(file))();
+}
+async function start(){
+  const s=JSON.parse(await(await fetch('/api/session')).text());setup=s.setup;
+  if(s.auth)return tab('status');
+  tab('login');
+  $('pwl').textContent=setup?'Choose a password for this router (at least 8 characters)':'Password';
+  $('pwb').textContent=setup?'Set password':'Log in';$('pw').autocomplete=setup?'new-password':'current-password';$('pw').focus();
+}
+for(const f of FILES){const b=document.createElement('button');b.textContent=f;b.onclick=run(()=>open_(f));$('files').append(b)}
+for(const b of $('nav').children)b.onclick=()=>tab(b.dataset.tab);
+$('login').firstElementChild.onsubmit=run(async()=>{await api('POST',setup?'setup':'login',$('pw').value);$('pw').value='';tab('status')});
+$('save').onclick=run(save);
+$('apply').onclick=run(async()=>{await save();await api('POST','apply');say('Applied. If you changed the LAN address, open the router at its new address.')});
+$('chpw').onsubmit=run(async()=>{await api('POST','password',$('npw').value);$('npw').value='';say('Password changed.')});
+$('logout').onclick=run(async()=>{await api('POST','logout');start()});
+$('reboot').onclick=run(async()=>{if(confirm('Reboot the router? The network will be down for a few seconds.')){await api('POST','reboot');say('Rebooting. Reload this page in a few seconds.')}});
+run(start)();
+</script>
