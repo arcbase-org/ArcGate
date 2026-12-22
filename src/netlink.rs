@@ -158,6 +158,9 @@ pub struct Rtnl(Socket);
 
 // Attribute numbers from linux/{if_link,if_addr,rtnetlink}.h.
 const IFLA_IFNAME: u16 = 3;
+const IFLA_MTU: u16 = 4;
+const IFLA_LINK: u16 = 5;
+const IFLA_VLAN_ID: u16 = 1;
 const IFLA_MASTER: u16 = 10;
 const IFLA_LINKINFO: u16 = 18;
 const IFLA_INFO_KIND: u16 = 1;
@@ -214,6 +217,52 @@ impl Rtnl {
         }
     }
 
+    /// An 802.1Q interface on `parent`. An existing one is left alone.
+    pub fn create_vlan(&self, name: &str, parent: &str, vid: u16) -> io::Result<()> {
+        let p = ifindex(parent)?;
+        let r = self.call(libc::RTM_NEWLINK, CREATE | EXCL, &ifinfo(0, 0, 0), |m| {
+            m.str(IFLA_IFNAME, name).u32(IFLA_LINK, p).nest(IFLA_LINKINFO, |m| {
+                m.str(IFLA_INFO_KIND, "vlan").nest(IFLA_INFO_DATA, |m| {
+                    m.attr(IFLA_VLAN_ID, &vid.to_ne_bytes());
+                });
+            });
+        });
+        match r {
+            Err(e) if e.raw_os_error() == Some(libc::EEXIST) => Ok(()),
+            r => r,
+        }
+    }
+
+    pub fn delete_link(&self, name: &str) -> io::Result<()> {
+        self.call(libc::RTM_DELLINK, 0, &ifinfo(ifindex(name)?, 0, 0), |_| {})
+    }
+
+    pub fn set_mtu(&self, name: &str, mtu: u32) -> io::Result<()> {
+        self.call(libc::RTM_NEWLINK, 0, &ifinfo(ifindex(name)?, 0, 0), |m| {
+            m.u32(IFLA_MTU, mtu);
+        })
+    }
+
+    /// Point-to-point address: `ip` here, `peer` at the other end.
+    pub fn add_peer_addr(&self, dev: &str, ip: Ipv4Addr, peer: Ipv4Addr) -> io::Result<()> {
+        let mut hdr = vec![libc::AF_INET as u8, 32, 0, 0];
+        hdr.extend(ifindex(dev)?.to_ne_bytes());
+        self.call(libc::RTM_NEWADDR, CREATE | REPLACE, &hdr, |m| {
+            m.attr(IFA_LOCAL, &ip.octets()).attr(IFA_ADDRESS, &peer.octets());
+        })
+    }
+
+    /// Default route out of a point-to-point link, which needs no gateway.
+    pub fn default_route_dev(&self, dev: &str) -> io::Result<()> {
+        // rtmsg: family, dst_len, src_len, tos, table=main, proto=boot, scope=link, type=unicast
+        let mut hdr = vec![libc::AF_INET as u8, 0, 0, 0, 254, 3, 253, 1];
+        hdr.extend(0u32.to_ne_bytes());
+        let idx = ifindex(dev)?;
+        self.call(libc::RTM_NEWROUTE, CREATE | REPLACE, &hdr, |m| {
+            m.u32(RTA_OIF, idx);
+        })
+    }
+
     /// Attach to a bridge, or detach with `None`.
     pub fn set_master(&self, port: &str, master: Option<&str>) -> io::Result<()> {
         let m_idx = master.map_or(Ok(0), ifindex)?;
@@ -256,6 +305,16 @@ impl Rtnl {
         self.call(libc::RTM_NEWROUTE, CREATE | REPLACE, &hdr, |m| {
             m.attr(RTA_GATEWAY, &gw.octets()).u32(RTA_OIF, idx);
         })
+    }
+
+    /// Back to the default queue; fails if there is no other, which is fine.
+    pub fn clear_qdisc(&self, dev: &str) -> io::Result<()> {
+        let mut hdr = vec![0u8; 4];
+        hdr.extend(ifindex(dev)?.to_ne_bytes());
+        hdr.extend(0u32.to_ne_bytes());
+        hdr.extend(0xFFFF_FFFFu32.to_ne_bytes()); // TC_H_ROOT
+        hdr.extend(0u32.to_ne_bytes());
+        self.call(libc::RTM_DELQDISC, 0, &hdr, |_| {})
     }
 
     /// CAKE as root qdisc, seeing through NAT for per-host fairness.

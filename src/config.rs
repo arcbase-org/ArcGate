@@ -19,6 +19,28 @@ pub enum WanProto {
     None,
     Dhcp,
     Static { ip: Ipv4Addr, prefix: u8, gateway: Ipv4Addr },
+    Pppoe(Pppoe),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pppoe {
+    pub username: String,
+    pub password: String,
+    /// Only answer access concentrators offering this service / with this name.
+    pub service: Option<String>,
+    pub ac: Option<String>,
+    pub mtu: u16,
+}
+
+/// The kernel interface a PPPoE session runs on: the IP side of the WAN.
+pub const PPP_DEV: &str = "ppp0";
+
+/// An 802.1Q interface: `name` carries frames tagged `vid` on `parent`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Vlan {
+    pub name: String,
+    pub parent: String,
+    pub vid: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -48,7 +70,10 @@ pub struct Config {
     pub lan_ip: Ipv4Addr,
     pub lan_prefix: u8,
     pub lan_ports: Vec<String>,
+    /// The device WAN frames leave on: a NIC, or a VLAN on one.
     pub wan_dev: String,
+    /// Every VLAN interface the configuration uses.
+    pub vlans: Vec<Vlan>,
     pub wan: WanProto,
     pub wan_dns: Vec<Ipv4Addr>,
     pub peer_dns: bool,
@@ -158,6 +183,18 @@ fn ifname(s: &str) -> Option<String> {
     ok.then(|| s.to_string())
 }
 
+/// `eth1.835` names VLAN 835 on eth1 (as in OpenWrt).
+fn dotted_vlan(name: &str) -> Option<Vlan> {
+    let (parent, vid) = name.rsplit_once('.')?;
+    let vid = vid.parse().ok().filter(|v| (1..=4094).contains(v))?;
+    Some(Vlan { name: name.into(), parent: ifname(parent)?, vid })
+}
+
+/// PPP credentials go on the wire as length-prefixed strings.
+fn secret(s: &str) -> Option<String> {
+    (s.len() <= 255 && !s.chars().any(char::is_control)).then(|| s.to_string())
+}
+
 fn port(s: &str) -> Option<u16> {
     s.parse().ok().filter(|&p| p != 0)
 }
@@ -244,10 +281,47 @@ impl Config {
         let lan_ports =
             lan.list("ports").iter().map(|p| ifname(p).ok_or_else(|| format!("network: bad port name '{p}'"))).collect::<R<Vec<_>>>()?;
 
+        let mut vlans: Vec<Vlan> = Vec::new();
+        for d in network.of_kind("device") {
+            match d.get("type") {
+                Some("8021q") => {}
+                Some(t) => return Err(format!("network: unsupported device type '{t}' (8021q)")),
+                None => continue,
+            }
+            let vid = need(d, "vid", |v| v.parse::<u16>().ok().filter(|v| (1..=4094).contains(v)))?;
+            let parent = need(d, "ifname", ifname)?;
+            let name = opt(Some(d), "name", ifname)?.unwrap_or_else(|| format!("{parent}.{vid}"));
+            if name.len() > 15 || ifname(&name).is_none() {
+                return Err(format!("network: VLAN name '{name}' is too long"));
+            }
+            vlans.push(Vlan { name, parent, vid });
+        }
+
         let w = network.named("interface", "wan");
         let wan_dev = opt(w, "device", ifname)?.unwrap_or_else(|| "eth1".into());
         if lan_ports.contains(&wan_dev) {
             return Err(format!("network: {wan_dev} is both a LAN port and the WAN device"));
+        }
+        // Dotted names not declared as devices are VLANs too.
+        for name in lan_ports.iter().chain([&wan_dev]) {
+            if vlans.iter().any(|v| v.name == *name) {
+                continue;
+            }
+            match dotted_vlan(name) {
+                Some(v) => vlans.push(v),
+                None if name.rsplit_once('.').is_some_and(|(_, n)| n.bytes().all(|b| b.is_ascii_digit())) => {
+                    return Err(format!("network: {name}: VLAN IDs go from 1 to 4094"))
+                }
+                None => {}
+            }
+        }
+        for (i, v) in vlans.iter().enumerate() {
+            if vlans[..i].iter().any(|o| o.name == v.name || (o.parent == v.parent && o.vid == v.vid)) {
+                return Err(format!("network: VLAN {} on {} is defined twice", v.vid, v.parent));
+            }
+            if vlans.iter().any(|o| o.name == v.parent) {
+                return Err(format!("network: {} is a VLAN on a VLAN (not supported)", v.name));
+            }
         }
         let wan = match w.map(|w| w.get("proto").unwrap_or("dhcp")) {
             None | Some("none") => WanProto::None,
@@ -260,7 +334,17 @@ impl Config {
                 }
                 WanProto::Static { ip: ip_, prefix, gateway: need(w, "gateway", ip)? }
             }
-            Some(p) => return Err(format!("network: unsupported WAN proto '{p}' (dhcp, static, none)")),
+            Some("pppoe") => {
+                let w = w.unwrap();
+                WanProto::Pppoe(Pppoe {
+                    username: opt(Some(w), "username", secret)?.unwrap_or_default(),
+                    password: opt(Some(w), "password", secret)?.unwrap_or_default(),
+                    service: opt(Some(w), "service", secret)?.filter(|s| !s.is_empty()),
+                    ac: opt(Some(w), "ac", secret)?.filter(|s| !s.is_empty()),
+                    mtu: opt(Some(w), "mtu", |v| v.parse().ok().filter(|m| (576..=1492).contains(m)))?.unwrap_or(1492),
+                })
+            }
+            Some(p) => return Err(format!("network: unsupported WAN proto '{p}' (dhcp, static, pppoe, none)")),
         };
         let wan_dns = w
             .map(|w| w.list("dns"))
@@ -346,6 +430,7 @@ impl Config {
             lan_prefix,
             lan_ports,
             wan_dev,
+            vlans,
             wan,
             wan_dns,
             peer_dns: opt(w, "peerdns", boolean)?.unwrap_or(true),
@@ -361,6 +446,19 @@ impl Config {
             rules,
             ntp,
         })
+    }
+
+    /// The interface IP traffic to the internet uses: the PPP link over PPPoE.
+    pub fn wan_iface(&self) -> &str {
+        match self.wan {
+            WanProto::Pppoe(_) => PPP_DEV,
+            _ => &self.wan_dev,
+        }
+    }
+
+    /// The physical NIC under an interface (itself unless it is a VLAN).
+    pub fn nic_of<'a>(&'a self, dev: &'a str) -> &'a str {
+        self.vlans.iter().find(|v| v.name == dev).map_or(dev, |v| &v.parent)
     }
 
     pub fn lan_net(&self) -> Ipv4Addr {
@@ -396,7 +494,7 @@ mod tests {
         ] {
             assert!(with("network", bad).is_err(), "{bad}");
         }
-        for extra in ["list ports eth1\nconfig interface wan\noption device eth1", "config interface wan\noption proto pppoe",
+        for extra in ["list ports eth1\nconfig interface wan\noption device eth1", "config interface wan\noption proto pptp",
             "config interface wan\noption proto static\noption ipaddr 192.168.1.9\noption netmask 255.255.255.0\noption gateway 192.168.1.8"] {
             assert!(with("network", &format!("{lan}{extra}")).is_err(), "{extra}");
         }
@@ -404,6 +502,40 @@ mod tests {
         assert!(with("firewall", "config rule\noption proto tcp\noption dest_port 22\noption target DROP").is_err());
         assert!(with("firewall", "config redirect\noption src_dport 80\noption dest_ip 8.8.8.8").is_err());
         assert!(with("firewall", "config redirect\noption src_dport 9-1\noption dest_ip 192.168.1.5").is_err());
+    }
+
+    #[test]
+    fn pppoe_and_vlans() {
+        let lan = "config interface lan\noption ipaddr 192.168.1.1\noption netmask 255.255.255.0\nlist ports eth0\nlist ports eth2.10\n";
+        let c = with(
+            "network",
+            &format!(
+                "{lan}config interface wan\noption device eth1.835\noption proto pppoe\noption username 'u@isp'\noption password 'p w'\n"
+            ),
+        )
+        .unwrap();
+        let WanProto::Pppoe(p) = &c.wan else { panic!("{:?}", c.wan) };
+        assert_eq!((p.username.as_str(), p.password.as_str(), p.mtu, &p.service), ("u@isp", "p w", 1492, &None));
+        assert_eq!(c.wan_iface(), PPP_DEV);
+        assert_eq!(c.nic_of("eth1.835"), "eth1");
+        let names: Vec<_> = c.vlans.iter().map(|v| (v.name.as_str(), v.parent.as_str(), v.vid)).collect();
+        assert_eq!(names, [("eth2.10", "eth2", 10), ("eth1.835", "eth1", 835)]);
+
+        let dev = "config device\noption type 8021q\noption ifname eth1\noption vid 100\noption name wan100\n";
+        let c = with("network", &format!("{lan}{dev}config interface wan\noption device wan100\n")).unwrap();
+        assert_eq!((c.nic_of("wan100"), c.wan_iface()), ("eth1", "wan100"));
+
+        for bad in [
+            "config interface wan\noption device eth1.0",
+            "config interface wan\noption proto pppoe\noption mtu 1500",
+            "config interface wan\noption proto pppoe\noption password 'a\nb'",
+            "config device\noption type bridge\n",
+            "config device\noption type 8021q\noption ifname eth1\noption vid 5000",
+            "config device\noption type 8021q\noption ifname eth2\noption vid 10\noption name lan10",
+            "config device\noption type 8021q\noption ifname eth2.10\noption vid 7",
+        ] {
+            assert!(with("network", &format!("{lan}{bad}")).is_err(), "{bad}");
+        }
     }
 
     #[test]

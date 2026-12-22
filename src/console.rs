@@ -91,7 +91,7 @@ fn status() {
     println!("lan   {}/{}  http://{}/", c.lan_ip, c.lan_prefix, c.lan_ip);
     match w.ip {
         Some(ip) => println!("wan   {ip}/{} via {}  dns {:?}", w.prefix, w.gateway.map(|g| g.to_string()).unwrap_or_default(), w.dns),
-        None => println!("wan   down"),
+        None => println!("wan   down  {}", sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default()),
     }
     println!("conns {}/{}", num("/proc/sys/net/netfilter/nf_conntrack_count"), num("/proc/sys/net/netfilter/nf_conntrack_max"));
     for l in fs::read_to_string("/proc/meminfo").unwrap_or_default().lines().take(3) {

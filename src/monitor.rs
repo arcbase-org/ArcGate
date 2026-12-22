@@ -550,9 +550,13 @@ impl Monitor {
             Some(ip) => {
                 let dns: Vec<_> = w.dns.iter().map(|d| d.to_string()).collect();
                 let gw = w.gateway.map(|g| g.to_string()).unwrap_or("-".into());
-                line(Style::Plain, format!("wan {} {ip}/{} via {gw}  dns {}", c.wan_dev, w.prefix, dns.join(" ")))
+                line(Style::Plain, format!("wan {} {ip}/{} via {gw}  dns {}", c.wan_iface(), w.prefix, dns.join(" ")))
             }
-            None => line(Style::Warn, format!("wan {} down: no address", c.wan_dev)),
+            None => {
+                let ppp = sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default();
+                let why = if ppp.is_empty() { "no address".to_string() } else { ppp };
+                line(Style::Warn, format!("wan {} down: {why}", c.wan_dev))
+            }
         });
         v.push(line(
             Style::Plain,
@@ -574,7 +578,7 @@ impl Monitor {
             let p = |f: &str| format!("/sys/class/net/{}/{f}", n.name);
             let before = self.prev.nics.iter().find(|o| o.name == n.name).cloned().unwrap_or_else(|| n.clone());
             let rate = |a: u64, b: u64| human(a.saturating_sub(b) as f64 * 8.0 / dt, "b/s");
-            let role = if n.name == c.wan_dev {
+            let role = if n.name == c.wan_dev || n.name == c.wan_iface() || n.name == c.nic_of(&c.wan_dev) {
                 "wan"
             } else if n.name == sys::BRIDGE {
                 "bridge"

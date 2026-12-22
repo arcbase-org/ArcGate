@@ -180,7 +180,7 @@ pub fn status_json() -> String {
         .iter()
         .map(|n| {
             let p = |f: &str| format!("/sys/class/net/{n}/{f}");
-            let role = if *n == c.wan_dev {
+            let role = if *n == c.wan_dev || *n == c.nic_of(&c.wan_dev) {
                 "wan"
             } else if fs::exists(p("master")).unwrap_or(false) {
                 "lan"
@@ -209,7 +209,8 @@ pub fn status_json() -> String {
     format!(
         "{{\"version\":\"{}\",\"kernel\":{},\"hostname\":{},\"uptime\":{now},\"load\":{},\"mem_total_kb\":{},\"mem_free_kb\":{},\
          \"conntrack\":{},\"conntrack_max\":{},\"lan_ip\":\"{}/{}\",\"wan\":{{\"ip\":{},\"prefix\":{},\"gateway\":{},\"dns\":[{}]}},\
-         \"dns_hits\":{},\"dns_misses\":{},\"interfaces\":[{}],\"leases\":[{}],\"pending\":{}}}",
+         \"dns_hits\":{},\"dns_misses\":{},\"interfaces\":[{}],\"leases\":[{}],\"pending\":{},\
+         \"wan_proto\":\"{}\",\"wan_dev\":{},\"uplink\":{}}}",
         env!("CARGO_PKG_VERSION"),
         json_str(&sys::read_trim("/proc/sys/kernel/osrelease").unwrap_or_default()),
         json_str(&c.hostname),
@@ -229,6 +230,15 @@ pub fn status_json() -> String {
         ifaces.join(","),
         leases.join(","),
         pending(),
+        match c.wan {
+            config::WanProto::None => "none",
+            config::WanProto::Dhcp => "dhcp",
+            config::WanProto::Static { .. } => "static",
+            config::WanProto::Pppoe(_) => "pppoe",
+        },
+        json_str(&c.wan_dev),
+        // What the PPPoE client is doing: searching, connecting, auth-failed, up.
+        json_str(sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default().split(' ').nth(1).unwrap_or("")),
     )
 }
 

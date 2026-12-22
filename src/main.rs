@@ -14,6 +14,7 @@ mod monitor;
 mod netd;
 mod netlink;
 mod nft;
+mod pppoe;
 mod sys;
 mod timed;
 mod uci;

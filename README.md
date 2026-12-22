@@ -18,8 +18,8 @@ not make it your only router.
 |---|---|
 | Firewall | nf_tables programmed directly over netlink; atomic replacement, default deny, NAT, port forwards |
 | Fast path | established TCP/UDP flows bypass the forwarding path (`flowtable`), RPS across cores, optional CAKE upload shaping |
-| WAN | DHCP client or static address |
-| LAN | bridge, DHCP server with static hosts and persistent leases |
+| WAN | DHCP client, static address or PPPoE (PAP, CHAP-MD5), on a port or on a VLAN of it |
+| LAN | bridge of untagged and VLAN-tagged ports, DHCP server with static hosts and persistent leases |
 | DNS | caching forwarder, local names, blocklist, DNS-rebinding protection |
 | Time | SNTP client |
 | Management | web interface on `http://192.168.1.1/`, console on screen and serial port, live full-screen `monitor` |
@@ -28,7 +28,9 @@ not make it your only router.
 ## What it does not do (yet)
 
 - **IPv6** — not compiled in, so nothing leaks around the firewall either
-- **Wi-Fi**, PPPoE, VPN, VLAN configuration, SSH, HTTPS for the web interface
+- **Wi-Fi**, VPN, SSH, HTTPS for the web interface
+- Separate networks per VLAN (a guest network with its own subnet): tagged LAN
+  ports all join the one LAN
 - Packages, and in-place upgrades (replace `EFI/BOOT/BOOTX64.EFI` on the boot partition)
 - Anything other than x86-64 machines with UEFI. Secure Boot must be off.
 
@@ -69,8 +71,8 @@ visit asks for a password. The interface follows the browser's language
 |---|---|
 | Overview | internet connection (and why it is down: no cable, or no answer from the provider), live download/upload chart, connected devices, memory, connections, ports and their links |
 | Devices | every device that asked for an address; reserve a fixed address and a name for it, forward ports to it |
-| Internet | DHCP, static address or off; internet port; DNS servers; upload limit (CAKE) |
-| Local network | router address and mask, LAN ports, DHCP range and lease time, local domain. Moving to another subnet with the same mask moves the reservations and port forwards along |
+| Internet | DHCP, PPPoE, static address or off; internet port and VLAN ID; DNS servers; upload limit (CAKE) |
+| Local network | router address and mask, LAN ports (tagged ones too), DHCP range and lease time, local domain. Moving to another subnet with the same mask moves the reservations and port forwards along |
 | Firewall | port forwards and ports open on the router, with on/off switches; ping and fast path |
 | DNS & blocking | rebinding protection, cache size, blocked domains (one at a time, or paste a hosts file) |
 | System | router name, time servers, password, language, recent messages, reboot, and the raw configuration files for anything the forms do not cover |
@@ -81,6 +83,32 @@ change at once (the network restarts for about a second). Changes saved some
 other way, e.g. from the console, show up as a banner with an *Apply now*
 button. When an edit moves the router to another address or name, the page
 says where to find it. Edits keep the comments and layout of the files.
+
+## PPPoE and VLANs
+
+Many fibre and DSL lines need a PPPoE login, often on a VLAN. In the web
+interface that is *Internet* > *PPPoE*, plus the VLAN ID. In `network`:
+
+```
+config interface 'wan'
+	option device 'eth1.835'        # VLAN 835 on eth1; plain 'eth1' without a VLAN
+	option proto 'pppoe'
+	option username 'user@provider'
+	option password 'secret'
+	# option mtu '1492'
+	# option service '...'          # only accept this service / concentrator
+	# option ac '...'
+```
+
+VLANs work with DHCP and static addresses too, and on LAN ports, e.g. for a
+managed switch: `list ports 'eth2.10'`. OpenWrt's `config device` sections with
+`option type '8021q'` (`ifname`, `vid`, `name`) are understood as well.
+
+`netd` handles login and keepalive; the kernel carries the traffic. TCP segment
+sizes are clamped to the PPPoE MTU. `status` and `monitor` on the console, and
+the web overview, say whether the server is missing or refused the login. The
+password is stored in clear text in `network`, as on OpenWrt: PAP and CHAP both
+need it.
 
 ## Watching the router from the console
 
@@ -133,7 +161,7 @@ but fail and restart independently.
 
 | Service | Source | Role |
 |---|---|---|
-| `netd` | `netd.rs` `wan.rs` `nft.rs` `netlink.rs` | interfaces, firewall, DHCP client |
+| `netd` | `netd.rs` `wan.rs` `pppoe.rs` `nft.rs` `netlink.rs` | interfaces, VLANs, firewall, DHCP and PPPoE client |
 | `dhcpd` | `dhcpd.rs` `dhcp.rs` | DHCP server |
 | `dnsd` | `dns.rs` | DNS, runs as `nobody` |
 | `httpd` | `http.rs` `web/index.html` | web interface and API (`tests/ui.js` drives it in a browser) |

@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 libc = "0.2"
+md-5 = { version = "0.10", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 sha2 = "0.10"
 

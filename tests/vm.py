@@ -98,6 +98,98 @@ def lease():
     return json.load(open(f"{TMP}/lease"))
 
 
+# Asks for 192.168.1.1 inside VLAN 10 and prints the VLAN of the answer. Raw
+# frames, because the host's kernel may not have VLAN interfaces.
+ARP_IN_VLAN = """
+import socket, struct, time
+s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)); s.bind(("arc1", 0)); s.settimeout(1); s.setsockopt(263, 8, 1)
+me = bytes.fromhex("02bb00000010"); ip = socket.inet_aton
+s.send(b"\\xff" * 6 + me + struct.pack("!HHH", 0x8100, 10, 0x0806) + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + me + ip("192.168.1.99") + bytes(6) + ip("192.168.1.1"))
+end = time.time() + 1
+while time.time() < end:
+    f, anc, _, a = s.recvmsg(2048, socket.CMSG_SPACE(32))
+    if a[2] == 4 or f[:6] != me: continue
+    vid = 0
+    for l, k, d in anc:
+        if (l, k) == (263, 8) and struct.unpack("I", d[:4])[0] & 0x10: vid = struct.unpack("H", d[16:18])[0] & 0xfff
+    if f[12:14] == b"\\x81\\x00": vid = struct.unpack("!H", f[14:16])[0] & 0xfff
+    print(vid); break
+"""
+
+
+def pppoe(get, con):
+    """PPPoE on VLAN 835, as on many fibre lines, against tests/pppoe_server.py."""
+    plog, client_ip = f"{TMP}/pppoe.log", "203.0.113.77"
+
+    def server(vlan, auth):
+        p = subprocess.Popen(["ip", "netns", "exec", "arc-isp", "python3", "-I", f"{ROOT}/tests/pppoe_server.py", "arc0", vlan, "user@test",
+                              "s3cret-pw", auth, client_ip, ISP, ISP, plog], stdout=subprocess.DEVNULL, stderr=open(f"{TMP}/pppoe.err", "a"))
+        procs.append(p)
+        return p
+    srv = server("835", "chap")
+    events = lambda: [json.loads(l) for l in open(plog)] if os.path.exists(plog) else []
+    status = lambda: json.loads(api("GET", "/api/status")[1])
+    original = api("GET", "/api/config/network")[1]
+    lan_part = original.split("config interface 'wan'")[0]
+    conf = lambda pw, dev="eth1.835": lan_part + f"config interface 'wan'\n\toption device '{dev}'\n\toption proto 'pppoe'\n" \
+                                 f"\toption username 'user@test'\n\toption password '{pw}'\n"
+
+    check("PPPoE settings are accepted", api("PUT", "/api/config/network", conf("wrong-pw"))[0] == 200)
+    api("POST", "/api/apply")
+    failed = wait(lambda: status()["uplink"] == "auth-failed", 30)
+    check("wrong PPPoE password is reported", failed and any(e["event"] == "auth" and not e["ok"] for e in events()))
+    check("PPPoE discovery is tagged with VLAN 835", any(e["event"] == "padi" and e["vlan"] == 835 for e in events())
+          and not any(e["event"] == "wrong_vlan" for e in events()))
+
+    api("PUT", "/api/config/network", conf("s3cret-pw"))
+    t = time.time()
+    api("POST", "/api/apply")
+    up = wait(lambda: status()["wan"]["ip"] == client_ip, 40)
+    check("PPPoE session with CHAP comes up", up, f"{time.time() - t:.1f}s")
+    if not up:
+        print(events()[-8:], open(f"{TMP}/pppoe.err").read())
+        print("\n".join(l for l in con.run("dmesg").splitlines() if "ppp" in l.lower() or "netd" in l)[-3000:])
+        return
+    check("PPPoE asks for a 1492-byte MRU", any(e["event"] == "lcp_request" and e["mru"] == 1492 for e in events()))
+    check("NAT over PPPoE", wait(lambda: get(f"http://{SERVER}:8080/ip") == client_ip, 10))
+    sh(["curl", "-s", "-m", "60", "-o", f"{TMP}/got2", f"http://{SERVER}:8080/big"], "arc-lan", timeout=70)
+    check("bulk download over PPPoE is intact", open(f"{TMP}/got2", "rb").read() == open(f"{TMP}/www/big", "rb").read())
+    check("MSS clamping keeps every packet within the PPPoE MTU", not any(e["event"] == "oversize" for e in events()))
+    check("DNS from the PPPoE server works", wait(lambda: dig("other.example.test") == SERVER, 10) and any(e["event"] == "dns" for e in events()))
+    check("PPPoE answers a second CHAP challenge", sum(e["event"] == "auth" and e["ok"] for e in events()) == 2
+          and not any(e["event"] == "protocol_reject" for e in events()))
+    slow = spawn(["curl", "-s", "--limit-rate", "200k", "-o", "/dev/null", f"http://{SERVER}:8080/big"], "arc-lan")
+    time.sleep(2)
+    check("PPPoE flows use the fast path", "[OFFLOAD]" in con.run("connections"))
+    slow.kill()
+
+    srv.kill()
+    srv.wait()
+    srv = server("0", "pap")
+    api("PUT", "/api/config/network", conf("s3cret-pw", "eth1"))
+    api("POST", "/api/apply")
+    pap = wait(lambda: any(e["event"] == "auth" and e["method"] == "pap" and e["ok"] for e in events()) and status()["wan"]["ip"] == client_ip, 40)
+    check("PPPoE with PAP and no VLAN", pap and wait(lambda: get(f"http://{SERVER}:8080/ip") == client_ip, 10))
+
+    api("PUT", "/api/config/network", original)
+    api("POST", "/api/apply")
+    back = wait(lambda: (status()["wan"]["ip"] or "").startswith("203.0.113.") and status()["wan"]["ip"] != client_ip, 30)
+    check("back to DHCP after PPPoE", back)
+    sessions = [e["sid"] for e in events() if e["event"] == "session"]
+    check("leaving PPPoE closes the session", any(e["event"] == "padt" and e["sid"] == sessions[-1] for e in events()))
+    srv.kill()
+
+    # A tagged LAN port: the router must answer ARP inside VLAN 10, with the tag.
+    lan10 = original.replace("config interface 'wan'", "\tlist ports 'eth0'\n\tlist ports 'eth0.10'\n\nconfig interface 'wan'")
+    check("a tagged LAN port is accepted", api("PUT", "/api/config/network", lan10)[0] == 200)
+    api("POST", "/api/apply")
+    check("the LAN answers on the tagged port", wait(lambda: sh(["python3", "-I", "-c", ARP_IN_VLAN], "arc-lan", check=False) == "10", 20))
+    check("the untagged LAN keeps working", wait(lambda: dig("testpc.lan") != "", 10))
+    api("PUT", "/api/config/network", original)
+    api("POST", "/api/apply")
+    check("untagged LAN again", wait(lambda: not status()["pending"] and status()["wan"]["ip"], 30))
+
+
 def main():
     img = f"{TMP}/disk.img"
     shutil.copy(IMAGE, img)
@@ -134,7 +226,7 @@ echo "{{\\"ip\\":\\"$ip\\",\\"router\\":\\"$router\\",\\"dns\\":\\"$dns\\",\\"do
     sh("ip link set arc1 up", "arc-lan")
     spawn(["dnsmasq", "-k", "-C", "/dev/null", "-i", "arc0", "--bind-interfaces", "--no-resolv", "--no-hosts", "--log-facility=/dev/null",
            "--dhcp-range=203.0.113.50,203.0.113.99,1h", f"--dhcp-option=3,{ISP}", f"--dhcp-option=6,{ISP}", "--dhcp-authoritative",
-           f"--address=/www.example.test/{SERVER}", "--address=/evil.example.test/192.168.1.1", "--local-ttl=300",
+           f"--address=/www.example.test/{SERVER}", f"--address=/other.example.test/{SERVER}", "--address=/evil.example.test/192.168.1.1", "--local-ttl=300",
            f"--dhcp-leasefile={TMP}/isp.leases", "--user=root"], "arc-isp")
     os.mkdir(f"{TMP}/www")
     with open(f"{TMP}/www/big", "wb") as f:
@@ -245,6 +337,7 @@ http.server.ThreadingHTTPServer(('', 8080), H).serve_forever()
         check("port forward made in the web interface works", wait(lambda: get(f"http://{wan[1]}:8444/ip", "arc-isp") == ISP, 20))
     else:
         print("skip web interface checks: Playwright for Node is not installed")
+    pppoe(get, con)
     n = len(con.log)
     con.s.sendall(b"set system.@system[0].hostname=rebooted\n")
     con.until("saved", 5, n)

@@ -103,7 +103,7 @@ button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 input,select{height:2.5rem}
 input,select,textarea{font:inherit;padding:.5rem .65rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);width:100%;min-width:0}
-input[type=checkbox],input[type=radio]{width:auto}
+input[type=checkbox],input[type=radio]{width:auto;height:auto;vertical-align:middle}
 textarea{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:4;resize:vertical}
 input[aria-invalid=true]{border-color:var(--bad)}
 .form{display:grid;gap:1rem;max-width:36rem}
@@ -200,7 +200,14 @@ const IT={
 'Letters, digits and hyphens only':'Solo lettere, cifre e trattini','Not a valid address':'Indirizzo non valido','Not a valid MAC address':'Indirizzo MAC non valido','Required':'Obbligatorio','Outside the local network {net}':'Fuori dalla rete locale {net}','That is the router\'s own address':'È l\'indirizzo del router','Already used by {name}':'Già usato da {name}','Remove reservation for {name}?':'Rimuovere la prenotazione di {name}?',
 'Internet connection':'Connessione a internet','How the router connects to your provider.':'Come il router si collega al provider.',
 'Connection type':'Tipo di connessione','Automatic (DHCP)':'Automatica (DHCP)','Static address':'Indirizzo statico','Most providers and modems hand out an address automatically.':'La maggior parte dei provider e dei modem assegna un indirizzo automaticamente.',
-'IP address':'Indirizzo IP','Subnet mask':'Maschera di sottorete','e.g. 255.255.255.0 or 24':'es. 255.255.255.0 oppure 24','Port':'Porta','Internet port':'Porta internet','The port the modem is plugged into.':'La porta a cui è collegato il modem.',
+'IP address':'Indirizzo IP','Subnet mask':'Maschera di sottorete','e.g. 255.255.255.0 or 24':'es. 255.255.255.0 oppure 24','Port':'Porta','Internet port':'Porta internet',
+'Username':'Nome utente','Show password':'Mostra password','From your provider\'s contract or welcome letter.':'Li trovi nel contratto o nella lettera del provider.',
+'VLAN ID':'ID VLAN','Only if your provider requires it (many fibre lines do, e.g. 835). Leave empty otherwise.':'Solo se richiesto dal provider (molte linee in fibra lo richiedono, es. 835). Altrimenti lascia vuoto.','A number from 1 to 4094':'Un numero da 1 a 4094',
+'Advanced PPPoE options':'Opzioni PPPoE avanzate','Service name':'Nome del servizio','Access concentrator':'Concentratore di accesso','Leave empty to accept any.':'Lascia vuoto per accettarne uno qualsiasi.','A number from 576 to 1492':'Un numero da 576 a 1492','At most 255 characters':'Al massimo 255 caratteri',
+'Looking for the provider\'s PPPoE server on {dev}. If this lasts, check the cable and the VLAN ID.':'Ricerca del server PPPoE del provider su {dev}. Se dura a lungo, controlla il cavo e l\'ID VLAN.',
+'The provider\'s server answered, logging in…':'Il server del provider ha risposto, accesso in corso…',
+'The provider refused the username or password. Next attempt within a minute.':'Il provider ha rifiutato nome utente o password. Nuovo tentativo entro un minuto.',
+'Connection':'Connessione','Tagged LAN ports (VLAN)':'Porte LAN con tag (VLAN)','For a managed switch: port.VLAN, e.g. eth2.10. These carry the same local network.':'Per uno switch gestito: porta.VLAN, es. eth2.10. Portano la stessa rete locale.','Write each one as port.VLAN, e.g. eth2.10':'Scrivi ognuna come porta.VLAN, es. eth2.10','The port the modem is plugged into.':'La porta a cui è collegato il modem.',
 'Use the provider\'s DNS servers':'Usa i server DNS del provider','Off: only the servers below are used.':'Se disattivato, si usano solo i server qui sotto.','Additional DNS servers':'Server DNS aggiuntivi','Separated by spaces or commas.':'Separati da spazi o virgole.',
 'Limit upload speed (smart queue)':'Limita la velocità di upload (coda intelligente)','Keeps calls and games responsive while something uploads. Set it to about 95% of your line\'s upload speed.':'Mantiene fluide chiamate e giochi durante un upload. Impostalo a circa il 95% della velocità di upload della linea.','Upload speed (Mbit/s)':'Velocità di upload (Mbit/s)',
 'Address and DHCP for the devices at home.':'Indirizzo e DHCP per i dispositivi di casa.','Router address':'Indirizzo del router','Devices open the settings at this address.':'I dispositivi aprono le impostazioni a questo indirizzo.',
@@ -274,6 +281,13 @@ const inNet=(ip,net,p)=>isIP(ip)&&netOf(ip,p)===net;
 const MACRE=/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
 const LABEL=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
 const isDomain=d=>d.length<=253&&d.split('.').every(l=>LABEL.test(l));
+// A device is a NIC, `eth1.835` (VLAN 835 on eth1), or the name of a `config device` section.
+function splitDev(net,dev){
+  const d=net.all('device').find(s=>s.get('type')==='8021q'&&(s.get('name')||s.get('ifname')+'.'+s.get('vid'))===dev);
+  if(d)return{nic:d.get('ifname')||'',vid:d.get('vid')||''};
+  const m=/^(.+)\.(\d+)$/.exec(dev);return m?{nic:m[1],vid:m[2]}:{nic:dev,vid:''};
+}
+const isVid=v=>/^\d{1,4}$/.test(v)&&+v>=1&&+v<=4094;
 const portRange=v=>{const m=/^(\d+)(?:-(\d+))?$/.exec(v.trim());if(!m)return null;const a=+m[1],b=+(m[2]||m[1]);return a>=1&&b<=65535&&a<=b?[a,b]:null};
 
 // ------------------------------------------------------------ UCI
@@ -487,6 +501,8 @@ function formPage(el,build,save){
   form.append(bar);
   const mark=()=>{state.dirty=true;bar.hidden=false};
   form.addEventListener('input',mark);form.addEventListener('change',mark);
+  // An error disappears once its field is being corrected.
+  form.addEventListener('input',e=>{e.target.removeAttribute('aria-invalid');const m=e.target.closest('.field')?.querySelector('small.err');if(m)m.textContent=''});
   form.addEventListener('submit',async e=>{
     e.preventDefault();
     for(const x of form.querySelectorAll('[aria-invalid]'))x.removeAttribute('aria-invalid');
@@ -534,9 +550,12 @@ function overview(el){
     const w=st.wan,wif=st.interfaces.find(i=>i.role==='wan');
     const proto=(()=>{try{return doc('network').named('interface','wan')?.get('proto')||'dhcp'}catch{return'dhcp'}})();
     fill(inet,h('div',{class:'cardhead'},h('h3',{},t('Internet')),h('a',{href:'#internet',class:'small'},t('Settings'))),
-      w.ip?[h('p',{},h('span',{class:'state good'},t('Connected'))),h('dl',{class:'kv',style:'margin-top:.75rem'},h('dt',{},t('Public address')),h('dd',{class:'mono'},w.ip+'/'+w.prefix),h('dt',{},t('Gateway')),h('dd',{class:'mono'},w.gateway||t('none')),h('dt',{},t('DNS servers')),h('dd',{class:'mono'},w.dns.join(', ')||t('none')))]
+      w.ip?[h('p',{},h('span',{class:'state good'},t('Connected'))),h('dl',{class:'kv',style:'margin-top:.75rem'},st.wan_proto==='pppoe'?[h('dt',{},t('Connection')),h('dd',{},'PPPoE · '+st.wan_dev)]:null,h('dt',{},t('Public address')),h('dd',{class:'mono'},w.ip+'/'+w.prefix),h('dt',{},t('Gateway')),h('dd',{class:'mono'},w.gateway||t('none')),h('dt',{},t('DNS servers')),h('dd',{class:'mono'},w.dns.join(', ')||t('none')))]
       :[h('p',{},h('span',{class:proto==='none'?'state off':'state bad'},proto==='none'?t('Off'):t('Not connected'))),
-        h('p',{class:'dim'},proto==='none'?t('The internet connection is turned off.'):wif&&!wif.up?t('No cable detected on {dev}. Plug the modem or the provider\'s line into that port.',{dev:wif.name}):t('Cable connected on {dev}, waiting for an address from the provider.',{dev:wif?wif.name:'WAN'}))]);
+        h('p',{class:'dim'},proto==='none'?t('The internet connection is turned off.'):wif&&!wif.up?t('No cable detected on {dev}. Plug the modem or the provider\'s line into that port.',{dev:wif.name})
+          :st.uplink==='auth-failed'?t('The provider refused the username or password. Next attempt within a minute.')
+          :st.uplink==='connecting'?t('The provider\'s server answered, logging in…')
+          :proto==='pppoe'?t('Looking for the provider\'s PPPoE server on {dev}. If this lasts, check the cable and the VLAN ID.',{dev:st.wan_dev||'WAN'}):t('Cable connected on {dev}, waiting for an address from the provider.',{dev:wif?wif.name:'WAN'}))]);
     const online=knownDevices().filter(d=>d.lease);
     fill(devs,h('div',{class:'cardhead'},h('h3',{},t('Devices')),h('a',{href:'#devices',class:'small'},t('All devices'))),
       h('p',{class:'big num'},t('{n} connected',{n:online.length})),
@@ -664,8 +683,14 @@ function internet(el){
     let proto=w?(w.get('proto')||'dhcp'):'none';
     const ip=h('input',{value:w?.get('ipaddr')||'',class:'mono',inputmode:'decimal'}),nm=h('input',{value:w?.get('netmask')||'255.255.255.0',class:'mono',placeholder:t('e.g. 255.255.255.0 or 24')}),gw=h('input',{value:w?.get('gateway')||'',class:'mono',inputmode:'decimal'});
     const stat=h('div',{class:'cols'},field(t('IP address'),ip),field(t('Subnet mask'),nm),field(t('Gateway'),gw));
-    const nics=st?st.interfaces:[],dev=w?.get('device')||'eth1';
+    const nics=st?st.interfaces:[],oldDev=w?.get('device')||'eth1',{nic:dev,vid}=splitDev(net,oldDev);
     const devSel=h('select',{},[...new Set([...nics.map(i=>i.name),dev])].map(n=>{const i=nics.find(x=>x.name===n);return h('option',{value:n,selected:n===dev},n+(i?' · '+(i.up?t('link up'):t('no cable')):''))}));
+    const vlan=h('input',{value:vid,class:'mono',inputmode:'numeric',autocomplete:'off',placeholder:t('none')});
+    const user=h('input',{value:w?.get('username')||'',autocomplete:'off',spellcheck:false}),pass=h('input',{type:'password',value:w?.get('password')||'',autocomplete:'off'});
+    const reveal=h('input',{type:'checkbox',onchange:e=>{e.stopPropagation();pass.type=reveal.checked?'text':'password'}});reveal.addEventListener('input',e=>e.stopPropagation());
+    const svc=h('input',{value:w?.get('service')||'',spellcheck:false}),ac=h('input',{value:w?.get('ac')||'',spellcheck:false}),mtu=h('input',{type:'number',min:576,max:1492,value:w?.get('mtu')||'',placeholder:'1492'});
+    const ppp=h('div',{class:'form'},h('div',{class:'cols'},field(t('Username'),user,t('From your provider\'s contract or welcome letter.')),h('div',{},field(t('Password'),pass),h('label',{class:'small'},reveal,' ',t('Show password')))),
+      h('details',{},h('summary',{},t('Advanced PPPoE options')),h('div',{class:'cols',style:'margin-top:.75rem'},field(t('Service name'),svc,t('Leave empty to accept any.')),field(t('Access concentrator'),ac,t('Leave empty to accept any.')),field('MTU',mtu))));
     const [peerL,peer]=sw(t('Use the provider\'s DNS servers'),t('Off: only the servers below are used.'),(w?.get('peerdns')??'1')!=='0');
     const dns=h('input',{value:(w?w.list('dns'):[]).join(' '),class:'mono',placeholder:'9.9.9.9 1.1.1.1'});
     const presets=h('div',{class:'chips'},[['Quad9','9.9.9.9'],['Cloudflare','1.1.1.1'],['Google','8.8.8.8']].map(([n,a])=>h('button',{type:'button',onclick:()=>{const l=dns.value.split(/[\s,]+/).filter(Boolean);if(!l.includes(a))l.push(a);dns.value=l.join(' ');dns.dispatchEvent(new Event('input',{bubbles:true}))}},'+ '+n+' '+a)));
@@ -674,18 +699,28 @@ function internet(el){
     const mbit=h('input',{type:'number',min:0.1,step:0.1,value:up?up/1000:'',inputmode:'decimal'});
     const mbitF=field(t('Upload speed (Mbit/s)'),mbit);
     const details=h('div',{class:'form'});
-    const show=()=>{stat.hidden=proto!=='static';details.hidden=proto==='none';mbitF.hidden=!shape.checked};
+    const show=()=>{stat.hidden=proto!=='static';ppp.hidden=proto!=='pppoe';details.hidden=proto==='none';mbitF.hidden=!shape.checked};
     shape.addEventListener('change',show);
-    f.append(h('fieldset',{},h('legend',{},t('Connection type')),seg('proto',[['dhcp',t('Automatic (DHCP)')],['static',t('Static address')],['none',t('Off')]],proto,v=>{proto=v;show()}),h('p',{class:'hint'},t('Most providers and modems hand out an address automatically.'))),
-      stat,details);
+    f.append(h('fieldset',{},h('legend',{},t('Connection type')),seg('proto',[['dhcp',t('Automatic (DHCP)')],['pppoe','PPPoE'],['static',t('Static address')],['none',t('Off')]],proto,v=>{proto=v;show()}),h('p',{class:'hint'},t('Most providers and modems hand out an address automatically.'))),
+      stat,ppp,details);
     const dnsF=field(t('Additional DNS servers'),dns,t('Separated by spaces or commas.'));dnsF.insertBefore(presets,dnsF.lastChild);
-    details.append(field(t('Internet port'),devSel,t('The port the modem is plugged into.')),peerL,dnsF,shapeL,mbitF);
+    details.append(h('div',{class:'cols'},field(t('Internet port'),devSel,t('The port the modem is plugged into.')),field(t('VLAN ID'),vlan,t('Only if your provider requires it (many fibre lines do, e.g. 835). Leave empty otherwise.'))),peerL,dnsF,shapeL,mbitF);
     show();
     pageApi.save=bad=>{
       const x=doc('network'),lc=lanCfg();let s=x.named('interface','wan');
       if(proto==='none'){if(s)s.set('proto','none');return{network:x.toString()}}
       s??=x.add('interface','wan');
-      s.set('proto',proto).set('device',devSel.value);
+      const v=vlan.value.trim();
+      if(v&&!isVid(v))bad(vlan,t('A number from 1 to 4094'));
+      // Untouched, the device keeps the name it has in the file.
+      s.set('proto',proto).set('device',devSel.value===dev&&v===vid?oldDev:devSel.value+(v?'.'+(+v):''));
+      if(proto==='pppoe'){
+        const enc=new TextEncoder();
+        for(const i of[user,pass,svc,ac])if(enc.encode(i.value).length>255)bad(i,t('At most 255 characters'));
+        if(!user.value.trim())bad(user,t('Required'));
+        const m=mtu.value.trim();if(m&&!(+m>=576&&+m<=1492&&Number.isInteger(+m)))bad(mtu,t('A number from 576 to 1492'));
+        s.set('username',user.value.trim()).set('password',pass.value).set('service',svc.value.trim()).set('ac',ac.value.trim()).set('mtu',m);
+      }
       if(proto==='static'){
         const p=mask2p(nm.value.trim());
         if(!isIP(ip.value.trim()))bad(ip,t('Not a valid address'));
@@ -709,14 +744,17 @@ function lan(el){
   const st=state.status,box=h('section',{class:'card'});el.append(box);
   formPage(box,f=>{
     const net=doc('network'),l=net.named('interface','lan'),d=doc('dhcp'),pool=d.named('dhcp','lan'),dm=d.first('dnsmasq');
-    const w=net.named('interface','wan'),wdev=w?.get('device')||'eth1';
+    const w=net.named('interface','wan'),wdev=splitDev(net,w?.get('device')||'eth1').nic;
     const lc=lanCfg();
     const ip=h('input',{value:lc.ip,class:'mono',inputmode:'decimal'});
     const nm=h('select',{},MASKS.filter(p=>p>=8&&p<=30).map(p=>h('option',{value:p,selected:p===lc.p},n2ip(pmask(p))+'  (/'+p+')')));
-    const nics=(st?st.interfaces:[]).map(i=>i.name).filter(n=>n!==wdev),cur=l.list('ports');
+    const nics=(st?st.interfaces:[]).map(i=>i.name).filter(n=>n!==wdev),cur=l.list('ports'),named=net.all('device').map(d=>d.get('name')).filter(Boolean);
     let mode=cur.length?'some':'all';
     const checks=nics.map(n=>{const c=h('input',{type:'checkbox',value:n,checked:cur.includes(n)});return[n,c]});
-    const portBox=h('div',{class:'chips',style:'gap:1rem'},checks.map(([n,c])=>h('label',{},c,' ',h('span',{class:'mono'},n))));
+    // Everything that is not a checkbox stays in the text field, so saving never drops a port.
+    const tagged=h('input',{value:cur.filter(p=>!nics.includes(p)).join(' '),class:'mono',spellcheck:false,autocomplete:'off',placeholder:'eth2.10'});
+    const portBox=h('div',{class:'form',style:'margin-top:.75rem'},h('div',{class:'chips',style:'gap:1rem'},checks.map(([n,c])=>h('label',{},c,' ',h('span',{class:'mono'},n)))),
+      field(t('Tagged LAN ports (VLAN)'),tagged,t('For a managed switch: port.VLAN, e.g. eth2.10. These carry the same local network.')));
     const on=!pool||!['1','on','true','yes','enabled'].includes(pool.get('ignore')||'');
     const [dhcpL,dhcpOn]=sw(t('Hand out addresses automatically (DHCP server)'),t('Turn off only if another device on the network does it.'),on);
     const start=+(pool?.get('start')||100),limit=+(pool?.get('limit')||150);
@@ -745,7 +783,9 @@ function lan(el){
       const n=netOf(v,p),b=n+2**(32-p)-1;
       if(ip2n(v)===n||ip2n(v)===b)bad(ip,t('Not a valid address'));
       const s=x.ensure('interface','lan');s.set('proto',s.get('proto')||'static').set('ipaddr',v).set('netmask',n2ip(pmask(p)));
-      if(mode==='some'){const sel=checks.filter(([,c])=>c.checked).map(([n])=>n);if(!sel.length)bad(checks[0]?.[1]||ip,t('Required'));s.set('ports',sel)}else s.set('ports',null);
+      if(mode==='some'){const sel=checks.filter(([,c])=>c.checked).map(([n])=>n),extra=tagged.value.split(/[\s,]+/).filter(Boolean);
+        if(extra.some(p=>{const m=/^[\w-]+\.(\d+)$/.exec(p);return!(m&&isVid(m[1]))&&!named.includes(p)&&!cur.includes(p)}))bad(tagged,t('Write each one as port.VLAN, e.g. eth2.10'));
+        sel.push(...extra.filter(p=>!sel.includes(p)));if(!sel.length)bad(tagged,t('Required'));s.set('ports',sel)}else s.set('ports',null);
       // Same mask, new network: keep every device's host part.
       if(p===lc.p&&n!==lc.net){
         const mv=a=>isIP(a)&&inNet(a,lc.net,lc.p)?n2ip(n+ip2n(a)-lc.net):a;

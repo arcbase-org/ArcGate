@@ -3,12 +3,13 @@
 //! Order matters: the firewall is in place before any interface comes up, and
 //! forwarding is only enabled once the ruleset has been accepted.
 
-use crate::config::{Config, WanProto};
+use crate::config::{Config, Vlan, WanProto};
 use crate::netlink::{Rtnl, Socket};
 use crate::wan::{self, Client, WanState};
-use crate::{nft, sys};
+use crate::{nft, pppoe, sys};
 use std::fs;
 use std::io;
+use std::os::fd::RawFd;
 
 const WHO: &str = "netd";
 
@@ -58,30 +59,103 @@ fn spread_rx(dev: &str) {
     }
 }
 
+/// Whatever obtains the WAN address.
+enum Uplink {
+    Dhcp(Client),
+    Pppoe(pppoe::Client),
+}
+
+impl Uplink {
+    fn fds(&self) -> Vec<RawFd> {
+        match self {
+            Uplink::Dhcp(c) => vec![c.fd()],
+            Uplink::Pppoe(p) => p.fds(),
+        }
+    }
+
+    fn timeout_ms(&self) -> i32 {
+        match self {
+            Uplink::Dhcp(c) => c.timeout_ms(),
+            Uplink::Pppoe(p) => p.timeout_ms(),
+        }
+    }
+
+    fn link_up(&mut self) {
+        match self {
+            Uplink::Dhcp(c) => c.link_up(),
+            Uplink::Pppoe(p) => p.link_up(),
+        }
+    }
+
+    fn receive(&mut self, ready: &[bool], c: &Config, rt: &Rtnl) -> io::Result<()> {
+        match self {
+            Uplink::Dhcp(cl) if ready.first() == Some(&true) => cl.receive(c, rt),
+            Uplink::Dhcp(_) => Ok(()),
+            Uplink::Pppoe(p) => p.receive(ready, c, rt),
+        }
+    }
+
+    fn tick(&mut self, c: &Config, rt: &Rtnl) -> io::Result<()> {
+        match self {
+            Uplink::Dhcp(cl) => cl.tick(c, rt),
+            Uplink::Pppoe(p) => p.tick(),
+        }
+    }
+}
+
+fn exists(dev: &str) -> bool {
+    fs::exists(format!("/sys/class/net/{dev}")).unwrap_or(false)
+}
+
 struct Net {
     c: Config,
     rt: Rtnl,
     ports: Vec<String>,
     wan: bool,
-    client: Option<Client>,
+    uplink: Option<Uplink>,
     carrier: bool,
 }
 
 impl Net {
+    /// VLAN interfaces whose NIC is present; NICs appear late or come back.
+    fn make_vlans(&self) {
+        for v in &self.c.vlans {
+            if !exists(&v.parent) {
+                continue;
+            }
+            if !exists(&v.name) {
+                match self.rt.create_vlan(&v.name, &v.parent, v.vid) {
+                    Ok(()) => sys::log(WHO, sys::INFO, &format!("{}: VLAN {} on {}", v.name, v.vid, v.parent)),
+                    Err(e) => sys::log(WHO, sys::ERR, &format!("{}: {e}", v.name)),
+                }
+            }
+            // Tagged frames only flow while the NIC itself is up.
+            let _ = self.rt.set_up(&v.parent);
+        }
+    }
+
     /// Reconcile interfaces with the config; called at start and on hotplug.
     fn sync(&mut self) -> io::Result<()> {
+        self.make_vlans();
         let nics = sys::physical_nics();
         let c = &self.c;
-        let wan = c.wan != WanProto::None && nics.contains(&c.wan_dev);
-        let ports: Vec<String> =
-            nics.iter().filter(|n| **n != c.wan_dev && (c.lan_ports.is_empty() || c.lan_ports.contains(n))).cloned().collect();
+        let wan_nic = c.nic_of(&c.wan_dev).to_string();
+        let wan = c.wan != WanProto::None && exists(&c.wan_dev);
+        let ports: Vec<String> = if c.lan_ports.is_empty() {
+            nics.iter().filter(|n| **n != c.wan_dev && **n != wan_nic).cloned().collect()
+        } else {
+            c.lan_ports.iter().filter(|p| exists(p)).cloned().collect()
+        };
         if ports == self.ports && wan == self.wan {
             return Ok(());
         }
-        let mut fast = ports.clone();
+        // The flowtable hooks the physical NICs; the kernel sees through VLANs and PPPoE.
+        let mut fast: Vec<String> = ports.iter().map(|p| c.nic_of(p).to_string()).collect();
         if wan {
-            fast.push(c.wan_dev.clone());
+            fast.push(wan_nic.clone());
         }
+        fast.sort();
+        fast.dedup();
         if !c.offload || !wan {
             fast.clear();
         }
@@ -96,7 +170,13 @@ impl Net {
         for p in &ports {
             self.rt.set_master(p, Some(sys::BRIDGE))?;
             self.rt.set_up(p)?;
-            spread_rx(p);
+            spread_rx(c.nic_of(p));
+        }
+        // Ports of a previous configuration leave the bridge.
+        for n in nics.iter().chain(c.vlans.iter().map(|v| &v.name)) {
+            if !ports.contains(n) && fs::exists(format!("/sys/class/net/{n}/brport")).unwrap_or(false) {
+                self.rt.set_master(n, None)?;
+            }
         }
         if wan && self.wan {
             // Only LAN ports changed: leave the uplink and its lease alone.
@@ -104,25 +184,29 @@ impl Net {
             let dev = &c.wan_dev;
             // It may have been a bridge port under the previous config.
             self.rt.set_master(dev, None)?;
+            self.rt.set_up(&wan_nic)?;
             self.rt.set_up(dev)?;
-            spread_rx(dev);
-            if c.upload_kbit > 0 {
+            spread_rx(&wan_nic);
+            // Over PPPoE the queue goes on ppp0, once the session exists.
+            if c.upload_kbit > 0 && !matches!(c.wan, WanProto::Pppoe(_)) {
                 if let Err(e) = self.rt.cake(dev, c.upload_kbit) {
                     sys::log(WHO, sys::WARN, &format!("cake: {e}"));
                 }
             }
             self.rt.flush_addrs(dev)?;
             WanState::default().publish()?;
-            match c.wan {
-                WanProto::Dhcp => self.client = Some(Client::new(dev)?),
+            let _ = fs::remove_file(pppoe::STATUS_FILE);
+            match &c.wan {
+                WanProto::Dhcp => self.uplink = Some(Uplink::Dhcp(Client::new(dev)?)),
+                WanProto::Pppoe(p) => self.uplink = Some(Uplink::Pppoe(pppoe::Client::new(dev, p.clone())?)),
                 WanProto::Static { ip, prefix, gateway } => {
                     let dns = wan::dns_servers(c, vec![]);
-                    wan::apply_state(&self.rt, dev, &WanState { ip: Some(ip), prefix, gateway: Some(gateway), dns })?;
+                    wan::apply_state(&self.rt, dev, &WanState { ip: Some(*ip), prefix: *prefix, gateway: Some(*gateway), dns })?;
                 }
                 WanProto::None => {}
             }
         } else {
-            self.client = None;
+            self.uplink = None;
             WanState::default().publish()?;
         }
         sys::log(WHO, sys::INFO, &format!("lan ports: [{}], wan: {}", ports.join(" "), if wan { &c.wan_dev } else { "none" }));
@@ -132,10 +216,10 @@ impl Net {
     }
 
     fn poll_carrier(&mut self) {
-        let up = sys::read_trim(format!("/sys/class/net/{}/carrier", self.c.wan_dev)).as_deref() == Some("1");
+        let up = sys::read_trim(format!("/sys/class/net/{}/carrier", self.c.nic_of(&self.c.wan_dev))).as_deref() == Some("1");
         if up && !self.carrier {
-            if let Some(cl) = &mut self.client {
-                cl.link_up();
+            if let Some(u) = &mut self.uplink {
+                u.link_up();
             }
         }
         self.carrier = up;
@@ -159,13 +243,24 @@ pub fn run() -> io::Result<()> {
     rt.flush_addrs(sys::BRIDGE)?;
     rt.add_addr(sys::BRIDGE, c.lan_ip, c.lan_prefix)?;
 
-    // After a config change some ports may no longer belong to the bridge.
-    for n in sys::physical_nics() {
-        if !c.lan_ports.is_empty() && !c.lan_ports.contains(&n) {
-            rt.set_master(&n, None)?;
+    // Before the VLAN it may have run on goes away.
+    pppoe::close_stale_session();
+    // VLANs of a previous configuration go away, also when only the ID changed.
+    for e in fs::read_dir("/proc/net/vlan").into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let info = fs::read_to_string(e.path()).unwrap_or_default();
+        let field = |k: &str| info.split_whitespace().skip_while(|w| *w != k).nth(1).map(str::to_string);
+        let current = |v: &Vlan| v.name == n && field("VID:") == Some(v.vid.to_string()) && field("Device:").as_ref() == Some(&v.parent);
+        if n != "config" && !c.vlans.iter().any(current) {
+            let _ = rt.delete_link(&n);
         }
     }
-    let mut net = Net { c, rt, ports: vec![], wan: false, client: None, carrier: false };
+    // So do the address and upload limit of whichever interface was the WAN.
+    for n in sys::physical_nics().iter().chain(c.vlans.iter().map(|v| &v.name)).filter(|n| exists(n)) {
+        rt.flush_addrs(n)?;
+        let _ = rt.clear_qdisc(n);
+    }
+    let mut net = Net { c, rt, ports: vec![], wan: false, uplink: None, carrier: false };
     net.sync()?;
     net.poll_carrier();
     sysctl("net/ipv4/ip_forward", "1");
@@ -175,11 +270,11 @@ pub fn run() -> io::Result<()> {
     loop {
         let mut fds = vec![events.fd()];
         let mut timeout = -1;
-        if let Some(cl) = &net.client {
-            fds.push(cl.fd());
+        if let Some(u) = &net.uplink {
+            fds.extend(u.fds());
             // No carrier, nothing to transmit: sleep until the link event.
             if net.carrier {
-                timeout = cl.timeout_ms();
+                timeout = u.timeout_ms();
             }
         }
         let ready = sys::poll(&fds, timeout)?;
@@ -189,13 +284,11 @@ pub fn run() -> io::Result<()> {
             net.sync()?;
             net.poll_carrier();
         }
-        let Net { c, rt, client, carrier, .. } = &mut net;
-        if let Some(cl) = client {
-            if ready.get(1) == Some(&true) {
-                cl.receive(c, rt)?;
-            }
+        let Net { c, rt, uplink, carrier, .. } = &mut net;
+        if let Some(u) = uplink {
+            u.receive(&ready[1..], c, rt)?;
             if *carrier {
-                cl.tick(c, rt)?;
+                u.tick(c, rt)?;
             }
         }
     }

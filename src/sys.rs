@@ -108,11 +108,30 @@ pub fn listen4(ty: i32, ip: Ipv4Addr, port: u16, dev: Option<&str>) -> io::Resul
 }
 
 fn ll_addr(ifindex: u32) -> libc::sockaddr_ll {
+    ll_addr_for(ifindex, libc::ETH_P_IP as u16)
+}
+
+fn ll_addr_for(ifindex: u32, ethertype: u16) -> libc::sockaddr_ll {
     let mut a: libc::sockaddr_ll = unsafe { mem::zeroed() };
     a.sll_family = libc::AF_PACKET as u16;
-    a.sll_protocol = (libc::ETH_P_IP as u16).to_be();
+    a.sll_protocol = ethertype.to_be();
     a.sll_ifindex = ifindex as i32;
     a
+}
+
+/// Non-blocking packet socket for one ethertype on one interface (PPPoE discovery).
+pub fn ether_socket(ifindex: u32, ethertype: u16) -> io::Result<OwnedFd> {
+    let s = socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_NONBLOCK, ethertype.to_be() as i32)?;
+    let a = ll_addr_for(ifindex, ethertype);
+    cvt(unsafe { libc::bind(s.as_raw_fd(), (&raw const a).cast(), mem::size_of_val(&a) as u32) })?;
+    Ok(s)
+}
+
+pub fn ether_send(fd: RawFd, ifindex: u32, ethertype: u16, dst: [u8; 6], data: &[u8]) -> io::Result<()> {
+    let mut a = ll_addr_for(ifindex, ethertype);
+    a.sll_halen = 6;
+    a.sll_addr[..6].copy_from_slice(&dst);
+    cvt_len(unsafe { libc::sendto(fd, data.as_ptr().cast(), data.len(), 0, (&raw const a).cast(), mem::size_of_val(&a) as u32) }).map(drop)
 }
 
 /// Packet socket carrying IPv4 datagrams on one interface; works before the

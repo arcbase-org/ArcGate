@@ -3,7 +3,7 @@
 //! The whole ruleset is replaced in one kernel transaction: there is never a
 //! moment with a partial or missing ruleset, and an error leaves the old one.
 
-use crate::config::{mask, Config};
+use crate::config::{mask, Config, WanProto};
 use crate::netlink::{Msg, Socket, ACK, CREATE, REQ};
 use crate::sys;
 use std::io;
@@ -33,6 +33,7 @@ const CT_ESTABLISHED: u32 = 2;
 const IPS_DST_NAT: u32 = 1 << 5;
 
 const EQ: u32 = 0;
+const GT: u32 = 4;
 const NEQ: u32 = 1;
 const LTE: u32 = 3;
 const GTE: u32 = 5;
@@ -120,6 +121,26 @@ impl Expr<'_> {
         })
         .masked(&bits.to_ne_bytes())
         .cmp(NEQ, &[0; 4])
+    }
+
+    /// TCP option `kind`, `len` bytes at `off` into it, into register 1 (load)
+    /// or from register 1 (write).
+    fn tcpopt(self, kind: u8, off: u32, len: u32, write: bool) -> Self {
+        self.expr("exthdr", |m| {
+            m.be32(if write { 7 } else { 1 }, 1).attr(2, &[kind]).be32(3, off).be32(4, len).be32(6, 1);
+        })
+    }
+
+    /// Lower the MSS of a SYN to `mss` if it offers more.
+    fn clamp_mss(self, mss: u16) {
+        self.l4proto(6)
+            .payload(TRANSPORT, 13, 1)
+            .masked(&[0x02])
+            .cmp(NEQ, &[0])
+            .tcpopt(2, 2, 2, false)
+            .cmp(GT, &mss.to_be_bytes())
+            .load(1, &mss.to_be_bytes())
+            .tcpopt(2, 2, 2, true);
     }
 
     fn limit_per_second(self, rate: u64) -> Self {
@@ -225,7 +246,7 @@ impl Batch {
 /// Replace the ruleset. `fast_devs` are the NICs whose established flows skip
 /// the normal forwarding path; empty disables offload.
 pub fn apply(c: &Config, fast_devs: &[String]) -> io::Result<()> {
-    let (lan, wan) = (sys::BRIDGE, c.wan_dev.as_str());
+    let (lan, wan) = (sys::BRIDGE, c.wan_iface());
     let mut b = Batch::new();
     // add + delete + add: "flush if present" without failing when absent.
     b.msg(NEWTABLE, CREATE, |m| _ = m.str(1, TABLE));
@@ -278,6 +299,12 @@ pub fn apply(c: &Config, fast_devs: &[String]) -> io::Result<()> {
             b.rule("forward", |e| e.l4proto(p).ct_any(CT_STATE, CT_ESTABLISHED).offload());
         }
     }
+    // PPPoE costs 8 bytes per packet. Many sites drop the ICMP that would tell
+    // them, so make both ends agree on small enough TCP segments up front.
+    if let WanProto::Pppoe(p) = &c.wan {
+        b.rule("forward", |e| e.oif(wan).clamp_mss(p.mtu - 40));
+        b.rule("forward", |e| e.iif(wan).clamp_mss(p.mtu - 40));
+    }
     b.rule("forward", |e| e.ct_any(CT_STATE, CT_EST_REL).accept());
     b.rule("forward", |e| e.ct_any(CT_STATE, CT_INVALID).drop());
     b.rule("forward", |e| e.iif(lan).oif(wan).accept());
@@ -299,7 +326,9 @@ mod tests {
         let fw = "config defaults\noption wan_ping 1\nconfig rule\noption proto udp\noption dest_port 1000-2000\n\
                   config redirect\noption proto tcp\noption src_dport 8443\noption dest_ip 192.168.1.10\noption dest_port 443\n\
                   config redirect\noption src_dport 6000-6010\noption dest_ip 192.168.1.11\n";
-        let c = Config::load("/nonexistent", &[("firewall", fw)]).unwrap();
+        let net = "config interface lan\noption ipaddr 192.168.1.1\noption netmask 255.255.255.0\n\
+                   config interface wan\noption device eth1.835\noption proto pppoe\n";
+        let c = Config::load("/nonexistent", &[("firewall", fw), ("network", net)]).unwrap();
         apply(&c, &[]).unwrap();
         apply(&c, &[]).unwrap(); // replacing must work too
         let out = std::process::Command::new("nft").args(["list", "ruleset"]).output().unwrap();
@@ -309,5 +338,7 @@ mod tests {
         assert_eq!(text.matches("policy drop").count(), 2);
         assert!(text.contains("dnat to 192.168.1.10:443"));
         assert!(text.contains("masquerade"));
+        assert!(text.contains("oifname \"ppp0\" masquerade"), "NAT goes out of the PPP link");
+        assert!(text.contains("tcp option maxseg size > 1452") && text.contains("tcp option maxseg size set 1452"));
     }
 }
