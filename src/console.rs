@@ -40,7 +40,7 @@ fn edit(file: &str, f: impl FnOnce(&mut Doc) -> R) -> R {
     let mut doc = Doc::parse(&fs::read_to_string(&path).map_err(text)?)?;
     f(&mut doc)?;
     let new = doc.to_string();
-    Config::load(sys::CONF, Some((file, &new)))?;
+    Config::load(sys::CONF, &[(file, &new)])?;
     sys::write_atomic(&path, new.as_bytes(), 0o600, true).map_err(text)?;
     println!("saved; run 'apply' to activate");
     Ok(())

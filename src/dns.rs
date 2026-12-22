@@ -767,7 +767,7 @@ mod tests {
     }
 
     fn zone() -> Zone {
-        let c = Config::load("/nonexistent", Some(("dhcp", "config host\noption name nas\noption ip 192.168.1.10\n"))).unwrap();
+        let c = Config::load("/nonexistent", &[("dhcp", "config host\noption name nas\noption ip 192.168.1.10\n")]).unwrap();
         let mut z = Zone::new(c);
         z.load_blocklist("# x\n0.0.0.0 localhost\n0.0.0.0 ads.example\ntracker.test\n");
         let l = |name: &str, ip: [u8; 4]| dhcpd::Lease { expires: 0, mac: [2; 6], ip: ip.into(), name: name.into() };

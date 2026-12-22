@@ -1,8 +1,8 @@
 //! Web interface and JSON API, reachable from the LAN only.
 
-use crate::config::{fmt_mac, Config, FILES};
+use crate::config::{self, fmt_mac, Config};
 use crate::wan::WanState;
-use crate::{dhcpd, sys};
+use crate::{dhcpd, monitor, sys};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -140,6 +140,32 @@ fn number(path: &str) -> u64 {
     sys::read_trim(path).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+/// Several files in one body, each `<name> <bytes>\n` followed by its text.
+fn parse_bundle(body: &str) -> Result<Vec<(&str, &str)>, String> {
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let (head, tail) = rest.split_once('\n').ok_or("truncated header")?;
+        let (name, len) = head.split_once(' ').ok_or("bad header")?;
+        let len: usize = len.parse().map_err(|_| "bad length")?;
+        let text = tail.get(..len).ok_or("truncated file")?;
+        if !config::editable(name) || out.iter().any(|(n, _)| *n == name) {
+            return Err(format!("unexpected file '{name}'"));
+        }
+        out.push((name, text));
+        rest = &tail[len..];
+    }
+    if out.is_empty() {
+        return Err("no files".into());
+    }
+    Ok(out)
+}
+
+/// The saved configuration differs from the one the services were started with.
+fn pending() -> bool {
+    sys::read_trim(format!("{}/applied", sys::RUN)).is_some_and(|a| a != config::fingerprint().to_string())
+}
+
 pub fn status_json() -> String {
     let c = Config::load_or_default("httpd");
     let now = sys::uptime();
@@ -183,7 +209,7 @@ pub fn status_json() -> String {
     format!(
         "{{\"version\":\"{}\",\"kernel\":{},\"hostname\":{},\"uptime\":{now},\"load\":{},\"mem_total_kb\":{},\"mem_free_kb\":{},\
          \"conntrack\":{},\"conntrack_max\":{},\"lan_ip\":\"{}/{}\",\"wan\":{{\"ip\":{},\"prefix\":{},\"gateway\":{},\"dns\":[{}]}},\
-         \"dns_hits\":{},\"dns_misses\":{},\"interfaces\":[{}],\"leases\":[{}]}}",
+         \"dns_hits\":{},\"dns_misses\":{},\"interfaces\":[{}],\"leases\":[{}],\"pending\":{}}}",
         env!("CARGO_PKG_VERSION"),
         json_str(&sys::read_trim("/proc/sys/kernel/osrelease").unwrap_or_default()),
         json_str(&c.hostname),
@@ -202,6 +228,7 @@ pub fn status_json() -> String {
         ds.next().unwrap_or(0),
         ifaces.join(","),
         leases.join(","),
+        pending(),
     )
 }
 
@@ -272,9 +299,11 @@ impl App {
                 ok()
             }
             ("POST", "/api/apply") => signal(libc::SIGHUP),
+            ("GET", "/api/log") => Response { code: 200, kind: "text/plain; charset=utf-8", body: monitor::recent(300), cookie: None },
+            ("POST", "/api/config") => self.save_bundle(&r.body),
             ("POST", "/api/reboot") => signal(libc::SIGTERM),
             (m, p) => match p.strip_prefix("/api/config/") {
-                Some(f) if f == "blocklist" || FILES.iter().any(|(n, _)| *n == f) => self.config_file(m, f, &r.body),
+                Some(f) if config::editable(f) => self.config_file(m, f, &r.body),
                 _ => error(404, "not found"),
             },
         }
@@ -301,7 +330,7 @@ impl App {
             }
             "PUT" => {
                 if name != "blocklist" {
-                    if let Err(e) = Config::load(sys::CONF, Some((name, body))) {
+                    if let Err(e) = Config::load(sys::CONF, &[(name, body)]) {
                         return error(400, &e);
                     }
                 }
@@ -312,6 +341,25 @@ impl App {
             }
             _ => error(405, "method not allowed"),
         }
+    }
+
+    /// Validate several files together, then save them: an edit that spans
+    /// files (a new LAN subnet and the reservations inside it) is never refused
+    /// half-way for being inconsistent with the old version of the other.
+    fn save_bundle(&self, body: &str) -> Response {
+        let files = match parse_bundle(body) {
+            Ok(f) => f,
+            Err(e) => return error(400, &e),
+        };
+        if let Err(e) = Config::load(sys::CONF, &files) {
+            return error(400, &e);
+        }
+        for (name, text) in files {
+            if let Err(e) = sys::write_atomic(&format!("{}/{name}", sys::CONF), text.as_bytes(), 0o600, true) {
+                return error(500, &format!("{name}: {e}"));
+            }
+        }
+        ok()
     }
 }
 
@@ -391,6 +439,17 @@ mod tests {
         assert_eq!(r.body, big);
         assert!(request(b"PUT / HTTP/1.1\r\nContent-Length: 9\r\n\r\nabc").is_err());
         assert!(request(format!("GET / HTTP/1.1\r\nX: {big}\r\n\r\n").as_bytes()).is_err());
+    }
+
+    #[test]
+    fn splits_bundles() {
+        let b = parse_bundle("dhcp 3\nabcnetwork 0\nblocklist 7\nx.test\n").unwrap();
+        assert_eq!(b, [("dhcp", "abc"), ("network", ""), ("blocklist", "x.test\n")]);
+        // Lengths count bytes, not characters.
+        assert_eq!(parse_bundle("system 4\n# \u{e8}").unwrap(), [("system", "# \u{e8}")]);
+        for bad in ["", "dhcp 4\nabc", "dhcp\nabc", "auth 1\nx", "../x 1\nx", "dhcp 1\nadhcp 1\nb", "system 3\n# \u{e8}", "dhcp x\n"] {
+            assert!(parse_bundle(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

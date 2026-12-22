@@ -23,7 +23,7 @@ not make it your only router.
 | DNS | caching forwarder, local names, blocklist, DNS-rebinding protection |
 | Time | SNTP client |
 | Management | web interface on `http://192.168.1.1/`, console on screen and serial port, live full-screen `monitor` |
-| Configuration | UCI syntax in `network`, `dhcp`, `firewall`, `system`; validated as a whole before it is saved |
+| Configuration | UCI syntax in `network`, `dhcp`, `firewall`, `system`; validated as a whole before it is saved, from forms in the web interface or as text |
 
 ## What it does not do (yet)
 
@@ -58,6 +58,29 @@ appliances: with its own serial redirection), as for the normal image.
 
 Connect with any terminal program, e.g. `picocom -b 115200 /dev/ttyUSB0`, and
 press Enter for the prompt.
+
+## Web interface
+
+Open `http://192.168.1.1/` (or `http://arcgate.lan/`) from the LAN. The first
+visit asks for a password. The interface follows the browser's language
+(English or Italian, or choose in *System*) and works on phones.
+
+| Page | |
+|---|---|
+| Overview | internet connection (and why it is down: no cable, or no answer from the provider), live download/upload chart, connected devices, memory, connections, ports and their links |
+| Devices | every device that asked for an address; reserve a fixed address and a name for it, forward ports to it |
+| Internet | DHCP, static address or off; internet port; DNS servers; upload limit (CAKE) |
+| Local network | router address and mask, LAN ports, DHCP range and lease time, local domain. Moving to another subnet with the same mask moves the reservations and port forwards along |
+| Firewall | port forwards and ports open on the router, with on/off switches; ping and fast path |
+| DNS & blocking | rebinding protection, cache size, blocked domains (one at a time, or paste a hosts file) |
+| System | router name, time servers, password, language, recent messages, reboot, and the raw configuration files for anything the forms do not cover |
+
+Every form is checked in the browser, then by the router itself, which validates
+all the files it touches together before saving any of them. Saving applies the
+change at once (the network restarts for about a second). Changes saved some
+other way, e.g. from the console, show up as a banner with an *Apply now*
+button. When an edit moves the router to another address or name, the page
+says where to find it. Edits keep the comments and layout of the files.
 
 ## Watching the router from the console
 
@@ -95,7 +118,8 @@ with a keyboard or serial cable on the router has full control, as on OpenWrt.
 ```sh
 make test           # unit tests, including mutated DNS and DHCP packets
 sudo make test-nft  # loads the real ruleset into a throwaway network namespace
-sudo make test-vm   # boots the image between a fake ISP and a fake LAN client
+sudo make test-vm   # boots the image between a fake ISP and a fake LAN client;
+                    # with Playwright for Node installed, also drives the web interface
 sudo make test-vm-serial   # the same with the serial-only image
 ```
 
@@ -112,7 +136,7 @@ but fail and restart independently.
 | `netd` | `netd.rs` `wan.rs` `nft.rs` `netlink.rs` | interfaces, firewall, DHCP client |
 | `dhcpd` | `dhcpd.rs` `dhcp.rs` | DHCP server |
 | `dnsd` | `dns.rs` | DNS, runs as `nobody` |
-| `httpd` | `http.rs` `web/index.html` | web interface and API |
+| `httpd` | `http.rs` `web/index.html` | web interface and API (`tests/ui.js` drives it in a browser) |
 | `timed` | `timed.rs` | clock |
 | `screen`, `serial` | `console.rs` `monitor.rs` | local console and live views |
 

@@ -109,6 +109,21 @@ pub fn label(s: &str) -> Option<String> {
 
 type R<T> = Result<T, String>;
 
+/// Files the web interface and the console may edit: the four above and the DNS blocklist.
+pub fn editable(name: &str) -> bool {
+    name == "blocklist" || FILES.iter().any(|(n, _)| *n == name)
+}
+
+/// Identifies the stored configuration, to tell whether it has been applied.
+pub fn fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (name, _) in FILES.iter().chain([&("blocklist", "")]) {
+        fs::read(format!("{}/{name}", crate::sys::CONF)).ok().hash(&mut h);
+    }
+    h.finish()
+}
+
 fn opt<T>(s: Option<&Section>, key: &str, f: impl Fn(&str) -> Option<T>) -> R<Option<T>> {
     match s.and_then(|s| s.get(key)) {
         None => Ok(None),
@@ -183,13 +198,13 @@ fn dns_name(s: &str) -> Option<String> {
 }
 
 impl Config {
-    /// Load `dir`, optionally substituting the text of one file (to validate an edit).
-    pub fn load(dir: &str, replace: Option<(&str, &str)>) -> R<Config> {
+    /// Load `dir`, substituting the text of some files (to validate edits).
+    pub fn load(dir: &str, replace: &[(&str, &str)]) -> R<Config> {
         let mut docs = Vec::new();
         for (name, default) in FILES {
-            let text = match replace {
-                Some((n, t)) if n == name => t.to_string(),
-                _ => match fs::read_to_string(format!("{dir}/{name}")) {
+            let text = match replace.iter().find(|(n, _)| *n == name) {
+                Some((_, t)) => t.to_string(),
+                None => match fs::read_to_string(format!("{dir}/{name}")) {
                     Ok(t) => t,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => default.to_string(),
                     Err(e) => return Err(format!("{name}: {e}")),
@@ -201,13 +216,13 @@ impl Config {
     }
 
     pub fn defaults() -> Config {
-        Self::load("/nonexistent", None).expect("built-in config is valid")
+        Self::load("/nonexistent", &[]).expect("built-in config is valid")
     }
 
     /// Stored config, or the defaults if it is unusable, so that a damaged
     /// file never locks the owner out of the LAN.
     pub fn load_or_default(who: &str) -> Config {
-        Self::load(crate::sys::CONF, None).unwrap_or_else(|e| {
+        Self::load(crate::sys::CONF, &[]).unwrap_or_else(|e| {
             crate::sys::log(who, crate::sys::ERR, &format!("invalid config, using defaults: {e}"));
             Self::defaults()
         })
@@ -358,7 +373,7 @@ mod tests {
     use super::*;
 
     fn with(file: &str, text: &str) -> R<Config> {
-        Config::load("/nonexistent", Some((file, text)))
+        Config::load("/nonexistent", &[(file, text)])
     }
 
     #[test]

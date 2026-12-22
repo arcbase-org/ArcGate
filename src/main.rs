@@ -49,7 +49,7 @@ fn main() {
 /// Validate a config directory on a development machine.
 fn check(dir: Option<String>) -> std::io::Result<()> {
     let dir = dir.unwrap_or_else(|| "config".into());
-    match config::Config::load(&dir, None) {
+    match config::Config::load(&dir, &[]) {
         Ok(_) => println!("{dir}: ok"),
         Err(e) => {
             eprintln!("{dir}: {e}");
