@@ -238,7 +238,7 @@ mod tests {
     use super::*;
 
     fn server(dhcp: &str) -> Server {
-        let c = Config::load("/nonexistent", Some(("dhcp", dhcp))).unwrap();
+        let c = Config::load("/nonexistent", &[("dhcp", dhcp)]).unwrap();
         let pool = c.dhcp.unwrap();
         Server::new(c, pool)
     }

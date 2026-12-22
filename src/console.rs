@@ -3,13 +3,16 @@
 use crate::config::{fmt_mac, Config, FILES};
 use crate::uci::{Doc, Value};
 use crate::wan::WanState;
-use crate::{dhcpd, http, sys};
+use crate::{dhcpd, http, monitor, sys};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::os::fd::AsRawFd;
 
 const HELP: &str = "\
 status                           uplink, memory, connections
+monitor                          live full-screen view: traffic, services, leases, log
+follow                           print log messages as they arrive (any key stops)
+dmesg                            the whole kernel log
 leases                           DHCP leases
 connections                      tracked connections ([OFFLOAD] = fast path)
 show [file]                      configuration (network dhcp firewall system)
@@ -37,7 +40,7 @@ fn edit(file: &str, f: impl FnOnce(&mut Doc) -> R) -> R {
     let mut doc = Doc::parse(&fs::read_to_string(&path).map_err(text)?)?;
     f(&mut doc)?;
     let new = doc.to_string();
-    Config::load(sys::CONF, Some((file, &new)))?;
+    Config::load(sys::CONF, &[(file, &new)])?;
     sys::write_atomic(&path, new.as_bytes(), 0o600, true).map_err(text)?;
     println!("saved; run 'apply' to activate");
     Ok(())
@@ -137,6 +140,9 @@ fn command(line: &str) -> R {
         "delete" => delete(arg)?,
         "apply" => sys::kill(1, libc::SIGHUP).map_err(text)?,
         "log" => show_log(),
+        "monitor" | "top" => monitor::run().map_err(text)?,
+        "follow" => monitor::follow().map_err(text)?,
+        "dmesg" => monitor::dmesg().map_err(text)?,
         "passwd" if arg.len() >= 8 => http::set_password(arg).map_err(text)?,
         "passwd" => return Err("use at least 8 characters".into()),
         "factory-reset" if arg == "yes" => factory_reset()?,
@@ -152,6 +158,21 @@ fn sleep_forever() -> ! {
     loop {
         std::thread::park();
     }
+}
+
+/// The serial port the kernel uses as its console (the last `console=ttyS..`
+/// on the command line, as for the kernel), so the prompt follows it.
+pub fn serial_device() -> String {
+    serial_from_cmdline(&fs::read_to_string("/proc/cmdline").unwrap_or_default())
+}
+
+fn serial_from_cmdline(cmdline: &str) -> String {
+    let port = cmdline
+        .split_whitespace()
+        .filter_map(|a| a.strip_prefix("console="))
+        .map(|c| c.split(',').next().unwrap_or(""))
+        .rfind(|d| d.starts_with("ttyS") && d.len() > 4 && d[4..].bytes().all(|b| b.is_ascii_digit()));
+    format!("/dev/{}", port.unwrap_or("ttyS0"))
 }
 
 pub fn run(path: &str) -> io::Result<()> {
@@ -180,5 +201,20 @@ pub fn run(path: &str) -> io::Result<()> {
             }
             _ => sleep_forever(), // a serial port nobody wired up reads as EIO
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::serial_from_cmdline as port;
+
+    #[test]
+    fn serial_port_follows_kernel_console() {
+        assert_eq!(port("console=tty0 console=ttyS0,115200 quiet"), "/dev/ttyS0");
+        assert_eq!(port("console=ttyS1,115200n8"), "/dev/ttyS1");
+        assert_eq!(port("console=ttyS0 console=ttyS2,9600"), "/dev/ttyS2");
+        assert_eq!(port("console=tty0"), "/dev/ttyS0");
+        assert_eq!(port("console=ttyS../../x console=ttyS"), "/dev/ttyS0");
+        assert_eq!(port(""), "/dev/ttyS0");
     }
 }

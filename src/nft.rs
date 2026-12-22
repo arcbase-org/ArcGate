@@ -299,7 +299,7 @@ mod tests {
         let fw = "config defaults\noption wan_ping 1\nconfig rule\noption proto udp\noption dest_port 1000-2000\n\
                   config redirect\noption proto tcp\noption src_dport 8443\noption dest_ip 192.168.1.10\noption dest_port 443\n\
                   config redirect\noption src_dport 6000-6010\noption dest_ip 192.168.1.11\n";
-        let c = Config::load("/nonexistent", Some(("firewall", fw))).unwrap();
+        let c = Config::load("/nonexistent", &[("firewall", fw)]).unwrap();
         apply(&c, &[]).unwrap();
         apply(&c, &[]).unwrap(); // replacing must work too
         let out = std::process::Command::new("nft").args(["list", "ruleset"]).output().unwrap();

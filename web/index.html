@@ -4,116 +4,960 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ArcGate</title>
 <style>
-:root{color-scheme:light dark;--bg:#f4f6f5;--fg:#17211e;--dim:#5d6b66;--line:#cfd8d4;--panel:#fff;--accent:#0b6e4f;--on:#fff;--bad:#b3261e}
-@media(prefers-color-scheme:dark){:root{--bg:#101614;--fg:#e3ebe8;--dim:#93a39d;--line:#2a3531;--panel:#17201d;--accent:#5cc9a0;--on:#0b1411;--bad:#ff8a80}}
+:root{color-scheme:light;
+  --bg:#f3f5f4;--panel:#fff;--sunk:#eef2f0;--fg:#17211e;--dim:#5b6a65;--line:#d5ddd9;--line2:#e6ebe9;
+  --accent:#0b6e4f;--accent-soft:#e2f1eb;--on:#fff;
+  --good:#127a3a;--good-soft:#e3f4e8;--warn:#8a5a00;--warn-soft:#fff3d6;--bad:#b3261e;--bad-soft:#fde7e5;
+  --series-1:#257de0;--series-2:#f47230;--shadow:0 1px 2px rgb(0 0 0/.06),0 2px 8px rgb(0 0 0/.04)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;
+  --bg:#0f1513;--panel:#161f1c;--sunk:#111916;--fg:#e3ebe8;--dim:#93a39d;--line:#2b3733;--line2:#212b28;
+  --accent:#5cc9a0;--accent-soft:#16332a;--on:#08130f;
+  --good:#5fd08a;--good-soft:#14301f;--warn:#f2c14e;--warn-soft:#33290f;--bad:#ff8a80;--bad-soft:#3a1916;
+  --series-1:#338ced;--series-2:#e76624;--shadow:none}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
-main{max-width:60rem;margin:0 auto;padding:1.25rem 1rem 4rem}
-header{display:flex;flex-wrap:wrap;gap:.5rem 1.5rem;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:.75rem;margin-bottom:1.5rem}
-h1{font-size:1.25rem;margin:0}h2{font-size:1rem;margin:2rem 0 .5rem}
-nav{display:flex;gap:.25rem;margin-left:auto}
-button{font:inherit;padding:.4rem .8rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);cursor:pointer}
-button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-button.main,button[aria-current=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
-.wrap{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:.45rem .75rem .45rem 0;border-bottom:1px solid var(--line);white-space:nowrap}
-th{font-weight:500;color:var(--dim)}
-dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.5rem;margin:0}dt{color:var(--dim)}dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-textarea{width:100%;height:26rem;font:13px/1.55 ui-monospace,monospace;tab-size:4;padding:.75rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);resize:vertical}
-input{font:inherit;padding:.45rem .6rem;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg);width:100%;max-width:20rem}
-form{display:grid;gap:.6rem;justify-items:start}
-.row{display:flex;flex-wrap:wrap;gap:.5rem;margin:.6rem 0}
-#msg{min-height:1.5rem;margin:.5rem 0}.bad{color:var(--bad)}.dim{color:var(--dim)}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--accent)}
+h1{font-size:1.05rem;margin:0;font-weight:650;letter-spacing:.01em}
+h2{font-size:1.35rem;margin:0 0 .25rem;font-weight:650}
+h3{font-size:1rem;margin:0 0 .75rem;font-weight:600}
+p{margin:.4rem 0}
+.dim{color:var(--dim)}.small{font-size:.85rem}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+.num{font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* layout */
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:.75rem;padding:.6rem 1rem;background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{width:28px;height:28px;border-radius:8px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-weight:700;flex:none}
+.top .ver{font-size:.8rem}
+.top .grow{flex:1}
+.shell{display:grid;grid-template-columns:13.5rem 1fr;max-width:78rem;margin:0 auto;min-height:calc(100vh - 50px)}
+nav.side{padding:1rem .6rem;border-right:1px solid var(--line);position:sticky;top:50px;height:calc(100vh - 50px);overflow:auto}
+nav.side a{display:flex;align-items:center;gap:.65rem;padding:.55rem .75rem;border-radius:8px;color:var(--fg);text-decoration:none;margin-bottom:2px}
+nav.side a:hover{background:var(--sunk)}
+nav.side a[aria-current=page]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+nav.side svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+main{padding:1.5rem 1.5rem 5rem;min-width:0}
+.head{margin-bottom:1.25rem}
+@media(max-width:820px){
+  .shell{grid-template-columns:1fr}
+  nav.side{position:sticky;top:50px;z-index:4;height:auto;display:flex;overflow-x:auto;padding:.4rem;border-right:0;border-bottom:1px solid var(--line);background:var(--panel);gap:2px}
+  nav.side a{flex:none;padding:.45rem .7rem;margin:0}
+  main{padding:1rem .85rem 5rem}
+}
+
+/* blocks */
+.grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(18rem,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:1.1rem 1.2rem;box-shadow:var(--shadow);min-width:0}
+.card+.card{margin-top:1rem}.grid .card+.card{margin-top:0}
+.card.wide{grid-column:1/-1}
+.cardhead{display:flex;align-items:center;gap:.5rem;margin-bottom:.75rem;flex-wrap:wrap}
+.cardhead h3{margin:0;flex:1}
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1.25rem;margin:0}
+dl.kv dt{color:var(--dim)}dl.kv dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.big{font-size:1.5rem;font-weight:650;line-height:1.2}
+.state{display:inline-flex;align-items:center;gap:.45rem;font-weight:600;padding:.15rem .6rem .15rem .45rem;border-radius:999px;font-size:.9rem}
+.state::before{content:"";width:.55rem;height:.55rem;border-radius:50%;background:currentColor}
+.state.good{color:var(--good);background:var(--good-soft)}.state.bad{color:var(--bad);background:var(--bad-soft)}.state.warn{color:var(--warn);background:var(--warn-soft)}
+.state.off{color:var(--dim);background:var(--sunk)}
+.badge{display:inline-block;font-size:.75rem;font-weight:600;padding:.05rem .45rem;border-radius:5px;background:var(--sunk);color:var(--dim);letter-spacing:.03em;text-transform:uppercase}
+.badge.wan{background:var(--accent-soft);color:var(--accent)}
+.meter{height:6px;border-radius:3px;background:var(--sunk);overflow:hidden;margin:.3rem 0 .15rem}
+.meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.ports{display:flex;flex-wrap:wrap;gap:.6rem}
+.port{border:1px solid var(--line);border-radius:10px;padding:.55rem .75rem;min-width:7.5rem;background:var(--sunk)}
+.port b{display:block}
+.note{border-radius:10px;padding:.7rem .9rem;margin:.75rem 0;background:var(--sunk);border:1px solid var(--line)}
+.note.warn{background:var(--warn-soft);border-color:transparent;color:var(--fg)}
+.note.bad{background:var(--bad-soft);border-color:transparent}
+.empty{padding:1.5rem;text-align:center;color:var(--dim)}
+
+/* tables */
+.tablewrap{overflow-x:auto;margin:0 -.25rem}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:.55rem .5rem;border-bottom:1px solid var(--line2);vertical-align:middle}
+th{font-weight:500;color:var(--dim);font-size:.85rem;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.act{text-align:right;white-space:nowrap}
+td .sub{display:block;font-size:.8rem;color:var(--dim)}
+/* On a phone, each row of a list becomes a small card. */
+@media(max-width:640px){
+  table.cards thead{display:none}
+  table.cards tr{display:grid;grid-template-columns:1fr auto;gap:.1rem .75rem;padding:.7rem .25rem;border-bottom:1px solid var(--line2)}
+  table.cards tr:last-child{border-bottom:0}
+  table.cards td{border:0;padding:0}
+  table.cards td:first-child{font-weight:600}
+  table.cards td.act{grid-column:1/-1;text-align:left;margin-left:-.45rem}
+  table.cards td.empty{grid-column:1/-1}
+}
+
+/* controls */
+button,.btn{font:inherit;font-size:.92rem;padding:.45rem .9rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);cursor:pointer;display:inline-flex;align-items:center;gap:.35rem;text-decoration:none;white-space:nowrap}
+button:hover{border-color:var(--dim)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+button.danger{color:var(--bad)}
+button.link{border:0;background:none;padding:.3rem .45rem;color:var(--accent)}
+button.link.danger{color:var(--bad)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,select{height:2.5rem}
+input,select,textarea{font:inherit;padding:.5rem .65rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--fg);width:100%;min-width:0}
+input[type=checkbox],input[type=radio]{width:auto}
+textarea{font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:4;resize:vertical}
+input[aria-invalid=true]{border-color:var(--bad)}
+.form{display:grid;gap:1rem;max-width:36rem}
+.cols{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}
+.field{display:grid;gap:.3rem;align-content:start}
+.field>span{font-weight:550;font-size:.92rem}
+.field small,.hint{color:var(--dim);font-size:.83rem}
+.field small.err{color:var(--bad)}
+fieldset{border:0;padding:0;margin:0;min-width:0}
+legend{font-weight:550;font-size:.92rem;padding:0;margin-bottom:.4rem}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--line);border-radius:9px;padding:3px;background:var(--sunk);gap:3px}
+.seg label{position:relative;padding:.4rem .85rem;border-radius:7px;cursor:pointer;font-size:.92rem}
+.seg input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.seg label:has(input:checked){background:var(--panel);box-shadow:var(--shadow);font-weight:600;outline:1px solid var(--line)}
+.seg label:has(input:focus-visible){outline:2px solid var(--accent)}
+.switch{display:flex;gap:.8rem;align-items:flex-start;cursor:pointer}
+.switch input{appearance:none;flex:none;width:2.4rem;height:1.4rem;border-radius:1rem;background:var(--line);position:relative;margin:.1rem 0 0;cursor:pointer;transition:background .15s;border:0;padding:0}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:calc(1.4rem - 6px);height:calc(1.4rem - 6px);border-radius:50%;background:#fff;transition:left .15s;box-shadow:0 1px 2px rgb(0 0 0/.3)}
+.switch input:checked{background:var(--accent)}
+.switch input:checked::after{left:calc(100% - 1.4rem + 3px)}
+.switch span b{display:block;font-weight:550}
+.switch span small{color:var(--dim);font-size:.83rem}
+.chips{display:flex;flex-wrap:wrap;gap:.35rem;margin-top:.35rem}
+.chips button{font-size:.8rem;padding:.2rem .55rem;border-radius:999px}
+.bar{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.savebar{position:sticky;bottom:0;margin-top:.25rem;padding:.75rem 0;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;z-index:3}
+.savebar .grow{flex:1}
+.search{max-width:16rem}
+
+/* apply banner, toasts, dialogs */
+.applybar{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap;background:var(--warn-soft);border:1px solid transparent;border-radius:10px;padding:.6rem .9rem;margin-bottom:1.25rem}
+.applybar .grow{flex:1;min-width:12rem}
+#toasts{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);display:grid;gap:.5rem;z-index:20;width:min(30rem,calc(100% - 2rem))}
+.toast{background:var(--fg);color:var(--bg);padding:.65rem 1rem;border-radius:10px;box-shadow:0 4px 16px rgb(0 0 0/.2);font-size:.92rem}
+.toast.bad{background:var(--bad);color:#fff}
+dialog{border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--fg);width:min(30rem,calc(100% - 1.5rem));box-shadow:0 10px 40px rgb(0 0 0/.25)}
+dialog::backdrop{background:rgb(0 0 0/.35)}
+dialog form{padding:1.25rem;display:grid;gap:1rem}
+dialog .bar{justify-content:flex-end}
+
+/* login */
+.login{max-width:24rem;margin:12vh auto 2rem;padding:0 1rem}
+.login .card{padding:1.6rem}
+.login .logo{width:44px;height:44px;font-size:1.3rem;border-radius:12px;margin-bottom:1rem}
+
+/* chart */
+.legend{display:flex;flex-wrap:wrap;gap:.4rem 1.5rem;margin-bottom:.5rem}
+.legend span{display:inline-flex;align-items:center;gap:.45rem}
+.legend i{display:inline-block;width:14px;height:2px;border-radius:1px}
+.legend b{font-size:1.15rem;font-variant-numeric:tabular-nums}
+.chart{position:relative;user-select:none;touch-action:pan-y}
+.chart svg{display:block;width:100%;height:170px;overflow:visible}
+.chart .grid line{stroke:var(--line2);stroke-width:1}
+.chart text{fill:var(--dim);font-size:11px;font-variant-numeric:tabular-nums}
+.chart .tip{position:absolute;top:0;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:.4rem .6rem;font-size:.82rem;box-shadow:var(--shadow);white-space:nowrap;font-variant-numeric:tabular-nums}
+.chart .tip i{display:inline-block;width:12px;height:2px;margin-right:.35rem;vertical-align:middle}
+details summary{cursor:pointer;color:var(--dim);font-size:.85rem;margin-top:.5rem}
+.log{max-height:28rem;overflow:auto;background:var(--sunk);border-radius:8px;padding:.6rem .75rem;font:12.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.log .l4{color:var(--warn)}.log .l3{color:var(--bad);font-weight:600}
 </style>
-<main>
-<header><h1 id="host">ArcGate</h1><span id="ver" class="dim"></span>
-<nav id="nav" hidden><button data-tab="status">Status</button><button data-tab="config">Configuration</button><button data-tab="system">System</button></nav></header>
-<div id="msg" role="status"></div>
-
-<section id="login" hidden><form>
-<label for="pw" id="pwl">Password</label><input id="pw" type="password" minlength="8" required>
-<button class="main" id="pwb">Log in</button></form></section>
-
-<section id="status" hidden>
-<h2>Internet</h2><dl id="wan"></dl>
-<h2>Interfaces</h2><div class="wrap"><table><thead><tr><th>Name<th>Role<th>Link<th>Receiving<th>Sending<th>Received<th>Sent</thead><tbody id="ifs"></tbody></table></div>
-<h2>Devices</h2><div class="wrap"><table><thead><tr><th>Name<th>Address<th>MAC<th>Lease left</thead><tbody id="leases"></tbody></table></div>
-<h2>Router</h2><dl id="sys"></dl>
-</section>
-
-<section id="config" hidden>
-<div class="row" id="files"></div>
-<textarea id="text" spellcheck="false" aria-label="Configuration file"></textarea>
-<div class="row"><button id="save">Save</button><button id="apply" class="main">Save and apply</button></div>
-<p class="dim" id="hint"></p>
-</section>
-
-<section id="system" hidden>
-<h2>Change password</h2><form id="chpw"><label for="npw">New password (at least 8 characters)</label><input id="npw" type="password" minlength="8" autocomplete="new-password" required><button>Change password</button></form>
-<h2>Session</h2><div class="row"><button id="logout">Log out everywhere</button><button id="reboot">Reboot router</button></div>
-</section>
-</main>
+<body>
+<div id="app"></div>
+<div id="toasts" aria-live="polite"></div>
 <script>
-const $=i=>document.getElementById(i),FILES=['network','dhcp','firewall','system','blocklist'];
-let setup=false,file='network',saved='',last=null,timer;
-const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+'use strict';
+/* ArcGate web interface. Plain JavaScript, no external resources (the
+   Content-Security-Policy forbids them). Every value from the router is
+   inserted as text, never as HTML: device names come from the LAN. */
+
+// ------------------------------------------------------------ translations
+const IT={
+'Overview':'Panoramica','Devices':'Dispositivi','Internet':'Internet','Local network':'Rete locale','Firewall':'Firewall','DNS & blocking':'DNS e blocchi','System':'Sistema',
+'Password':'Password','Log in':'Accedi','Set password':'Imposta password','Wrong password':'Password errata',
+'Welcome to ArcGate':'Benvenuto in ArcGate','Choose a password to protect this router. You will need it to change settings.':'Scegli una password per proteggere il router. Ti servirà per cambiare le impostazioni.',
+'Log in to manage this router.':'Accedi per gestire il router.','At least 8 characters':'Almeno 8 caratteri','Repeat password':'Ripeti la password','The passwords do not match':'Le password non coincidono',
+'Connected':'Connesso','Not connected':'Non connesso','Off':'Spento','Online':'Online',
+'Public address':'Indirizzo pubblico','Gateway':'Gateway','DNS servers':'Server DNS','none':'nessuno',
+'No cable detected on {dev}. Plug the modem or the provider\'s line into that port.':'Nessun cavo rilevato su {dev}. Collega il modem o la linea del provider a quella porta.',
+'Cable connected on {dev}, waiting for an address from the provider.':'Cavo collegato su {dev}, in attesa di un indirizzo dal provider.',
+'The internet connection is turned off.':'La connessione a internet è disattivata.','Settings':'Impostazioni',
+'Traffic':'Traffico','Download':'Download','Upload':'Upload','Internet traffic over the last minutes':'Traffico internet degli ultimi minuti','Measuring…':'Misurazione in corso…',
+'Show values':'Mostra valori','Time':'Ora','{n} s ago':'{n} s fa','{n} min ago':'{n} min fa','now':'adesso',
+'{n} connected':'{n} connessi','No device has asked for an address yet.':'Nessun dispositivo ha ancora chiesto un indirizzo.','All devices':'Tutti i dispositivi','unnamed':'senza nome',
+'Router':'Router','Uptime':'Acceso da','Memory':'Memoria','Connections':'Connessioni','DNS cache':'Cache DNS','Software':'Software','{a} of {b}':'{a} di {b}','{p}% answered from cache':'{p}% risposte dalla cache','no queries yet':'nessuna richiesta finora',
+'Ports':'Porte','LAN':'LAN','WAN':'WAN','unused':'non usata','link up':'collegata','no cable':'nessun cavo',
+'Saved changes are not active yet.':'Le modifiche salvate non sono ancora attive.','Apply now':'Applica ora','Applying…':'Applicazione in corso…','The network restarts for a moment.':'La rete si riavvia per un istante.','Changes applied.':'Modifiche applicate.',
+'The router now answers at {url}':'Il router ora risponde su {url}',
+'Save':'Salva','Save and apply':'Salva e applica','Discard':'Annulla modifiche','Saved.':'Salvato.','Unsaved changes':'Modifiche non salvate','Discard unsaved changes?':'Scartare le modifiche non salvate?',
+'Cancel':'Annulla','Add':'Aggiungi','Edit':'Modifica','Remove':'Rimuovi','Close':'Chiudi','Refresh':'Aggiorna',
+'Devices on your network':'Dispositivi in rete','Name':'Nome','Address':'Indirizzo','MAC address':'Indirizzo MAC','Status':'Stato',
+'Reserved':'Riservato','Reserve':'Riserva','Reserve address':'Riserva indirizzo','Forward ports':'Inoltra porte','offline':'non connesso','lease ends in {t}':'lease scade tra {t}',
+'Add reservation':'Aggiungi prenotazione','Address reservation':'Prenotazione indirizzo','A reserved device always gets the same address, and its name works in the local network (e.g. {ex}).':'Un dispositivo con prenotazione riceve sempre lo stesso indirizzo e il suo nome funziona nella rete locale (es. {ex}).',
+'Search':'Cerca','No device matches.':'Nessun dispositivo corrisponde.',
+'Letters, digits and hyphens only':'Solo lettere, cifre e trattini','Not a valid address':'Indirizzo non valido','Not a valid MAC address':'Indirizzo MAC non valido','Required':'Obbligatorio','Outside the local network {net}':'Fuori dalla rete locale {net}','That is the router\'s own address':'È l\'indirizzo del router','Already used by {name}':'Già usato da {name}','Remove reservation for {name}?':'Rimuovere la prenotazione di {name}?',
+'Internet connection':'Connessione a internet','How the router connects to your provider.':'Come il router si collega al provider.',
+'Connection type':'Tipo di connessione','Automatic (DHCP)':'Automatica (DHCP)','Static address':'Indirizzo statico','Most providers and modems hand out an address automatically.':'La maggior parte dei provider e dei modem assegna un indirizzo automaticamente.',
+'IP address':'Indirizzo IP','Subnet mask':'Maschera di sottorete','e.g. 255.255.255.0 or 24':'es. 255.255.255.0 oppure 24','Port':'Porta','Internet port':'Porta internet','The port the modem is plugged into.':'La porta a cui è collegato il modem.',
+'Use the provider\'s DNS servers':'Usa i server DNS del provider','Off: only the servers below are used.':'Se disattivato, si usano solo i server qui sotto.','Additional DNS servers':'Server DNS aggiuntivi','Separated by spaces or commas.':'Separati da spazi o virgole.',
+'Limit upload speed (smart queue)':'Limita la velocità di upload (coda intelligente)','Keeps calls and games responsive while something uploads. Set it to about 95% of your line\'s upload speed.':'Mantiene fluide chiamate e giochi durante un upload. Impostalo a circa il 95% della velocità di upload della linea.','Upload speed (Mbit/s)':'Velocità di upload (Mbit/s)',
+'Address and DHCP for the devices at home.':'Indirizzo e DHCP per i dispositivi di casa.','Router address':'Indirizzo del router','Devices open the settings at this address.':'I dispositivi aprono le impostazioni a questo indirizzo.',
+'LAN ports':'Porte LAN','All ports except the internet port':'Tutte le porte tranne quella internet','Only these ports':'Solo queste porte',
+'Hand out addresses automatically (DHCP server)':'Assegna indirizzi automaticamente (server DHCP)','Turn off only if another device on the network does it.':'Disattivalo solo se lo fa un altro dispositivo della rete.',
+'First address':'Primo indirizzo','Last address':'Ultimo indirizzo','Lease time':'Durata del lease','{n} addresses':'{n} indirizzi','Local domain':'Dominio locale','Devices are reachable as name.{d}':'I dispositivi sono raggiungibili come nome.{d}',
+'1 hour':'1 ora','6 hours':'6 ore','12 hours':'12 ore','1 day':'1 giorno','1 week':'1 settimana',
+'The last address comes before the first':'L\'ultimo indirizzo precede il primo',
+'Reservations and port forwards move to the new network too.':'Anche prenotazioni e inoltri di porte passano alla nuova rete.',
+'Port forwarding':'Inoltro porte','Make a service on a device reachable from the internet.':'Rendi raggiungibile da internet un servizio su un dispositivo.','Add port forward':'Aggiungi inoltro','No port is forwarded. Nothing on your network can be reached from the internet.':'Nessuna porta inoltrata. Nulla nella tua rete è raggiungibile da internet.',
+'Protocol':'Protocollo','External port':'Porta esterna','Device':'Dispositivo','Internal port':'Porta interna','Enabled':'Attivo','Disabled':'Disattivato','Same as external':'Uguale a quella esterna','Number or range, e.g. 8080 or 6000-6100':'Numero o intervallo, es. 8080 oppure 6000-6100','Other address…':'Altro indirizzo…',
+'A port range cannot be sent to a different internal port':'Un intervallo di porte non può essere inoltrato a una porta interna diversa','Not a valid port':'Porta non valida',
+'Open ports on the router':'Porte aperte sul router','For services running on the router itself. Rarely needed.':'Per servizi che girano sul router stesso. Serve di rado.','No port is open.':'Nessuna porta aperta.','Open a port':'Apri una porta',
+'Options':'Opzioni','Answer ping from the internet':'Rispondi al ping da internet','Useful for monitoring the line; off makes the router less visible.':'Utile per monitorare la linea; disattivato rende il router meno visibile.',
+'Fast path for established connections':'Percorso veloce per le connessioni stabilite','Moves data of running connections faster through the router. Leave it on.':'Fa passare più velocemente i dati delle connessioni attive. Lascialo attivo.',
+'Remove {name}?':'Rimuovere {name}?',
+'Protect against DNS rebinding':'Proteggi dal DNS rebinding','Drops public answers that point into your home network, so websites cannot reach your devices through it.':'Scarta le risposte pubbliche che puntano alla rete di casa, così i siti web non possono raggiungere i tuoi dispositivi.',
+'Cache size (entries)':'Dimensione della cache (voci)','Blocked domains':'Domini bloccati','Devices cannot reach these domains, or their subdomains.':'I dispositivi non possono raggiungere questi domini né i loro sottodomini.','{n} blocked':'{n} bloccati','e.g. ads.example.com':'es. ads.example.com','Block':'Blocca','Nothing is blocked.':'Nessun dominio bloccato.','Edit as text':'Modifica come testo','One domain per line, or paste a hosts file.':'Un dominio per riga, oppure incolla un file hosts.','Showing {a} of {b}':'Ne mostro {a} su {b}','Not a valid domain':'Dominio non valido','Already blocked':'Già bloccato',
+'Router name':'Nome del router','Also reachable as {url}':'Raggiungibile anche come {url}','Set the clock from the internet':'Imposta l\'orologio da internet','Time servers':'Server dell\'ora',
+'Language':'Lingua','Automatic':'Automatica','Change password':'Cambia password','New password':'Nuova password','Password changed.':'Password cambiata.',
+'Messages':'Messaggi','What the router\'s services reported recently.':'Cosa hanno segnalato di recente i servizi del router.','No messages.':'Nessun messaggio.',
+'Session':'Sessione','Log out':'Esci','Log out everywhere':'Esci da tutti i dispositivi','Reboot router':'Riavvia il router','Reboot the router? The network will be down for about half a minute.':'Riavviare il router? La rete non sarà disponibile per circa mezzo minuto.','Rebooting. This page reconnects by itself.':'Riavvio in corso. La pagina si ricollegherà da sola.',
+'Advanced: edit configuration files':'Avanzate: modifica i file di configurazione','UCI syntax, as in OpenWrt. Checked before it is saved.':'Sintassi UCI, come in OpenWrt. Viene verificata prima del salvataggio.',
+'The router did not answer':'Il router non risponde','Connection lost, retrying…':'Connessione persa, nuovo tentativo…','Warning':'Avviso','Error':'Errore',
+'{d} d {h} h':'{d} g {h} h','{h} h {m} min':'{h} h {m} min','{m} min':'{m} min','{s} s':'{s} s',
+};
+const LANGS={'':'Automatic',en:'English',it:'Italiano'};
+let LANG=localStorage.getItem('lang')||'';
+const lang=()=>LANG||((navigator.language||'en').toLowerCase().startsWith('it')?'it':'en');
+function t(s,p){let r=lang()==='it'&&IT[s]||s;if(p)for(const k in p)r=r.split('{'+k+'}').join(p[k]);return r}
+
+// ------------------------------------------------------------ DOM helpers
+const PROPS=new Set(['value','checked','disabled','selected','hidden','open','type','name','min','max','step','placeholder','required','autocomplete','spellcheck']);
+function h(tag,props,...kids){
+  const e=document.createElement(tag);
+  for(const[k,v]of Object.entries(props||{})){
+    if(v==null||v===false)continue;
+    if(k.startsWith('on'))e.addEventListener(k.slice(2),v);
+    else if(k==='class')e.className=v;
+    else if(PROPS.has(k))e[k]=v;
+    else e.setAttribute(k,v===true?'':v);
+  }
+  for(const c of kids.flat(9))if(c!=null&&c!==false)e.append(c instanceof Node?c:String(c));
+  return e;
+}
+const SVGNS='http://www.w3.org/2000/svg';
+function s(tag,attrs,...kids){const e=document.createElementNS(SVGNS,tag);for(const k in attrs||{})if(attrs[k]!=null)e.setAttribute(k,attrs[k]);for(const c of kids.flat())if(c!=null)e.append(c);return e}
+const $=sel=>document.querySelector(sel);
+// replaceChildren, but nested arrays flatten and null/false are skipped.
+const fill=(el,...kids)=>el.replaceChildren(...kids.flat(9).filter(k=>k!=null&&k!==false));
+function toast(msg,bad){const e=h('div',{class:'toast'+(bad?' bad':''),role:bad?'alert':null},msg);$('#toasts').append(e);setTimeout(()=>e.remove(),bad?7000:3500)}
+
+// ------------------------------------------------------------ formatting
+function unit(n,units,base){let u=0;while(n>=base*.9995&&u<units.length-1){n/=base;u++}return(u?n.toFixed(n<10?2:n<100?1:0):Math.round(n))+' '+units[u]}
+const bytes=n=>unit(n,['B','kB','MB','GB','TB'],1000);
+const bits=n=>unit(n*8,['bit/s','kbit/s','Mbit/s','Gbit/s'],1000);
+function dur(s){s=Math.max(0,Math.floor(s));
+  if(s>=86400)return t('{d} d {h} h',{d:Math.floor(s/86400),h:Math.floor(s%86400/3600)});
+  if(s>=3600)return t('{h} h {m} min',{h:Math.floor(s/3600),m:Math.floor(s%3600/60)});
+  if(s>=60)return t('{m} min',{m:Math.floor(s/60)});return t('{s} s',{s})}
+
+// ------------------------------------------------------------ addresses
+const IPRE=/^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const isIP=v=>IPRE.test(v);
+const ip2n=v=>v.split('.').reduce((a,b)=>a*256+ +b,0);
+const n2ip=n=>[24,16,8,0].map(b=>Math.floor(n/2**b)%256).join('.');
+const pmask=p=>p?(2**32-2**(32-p)):0;
+const mask2p=m=>{if(/^\d{1,2}$/.test(m)&&+m>=1&&+m<=32)return+m;if(!isIP(m))return null;const n=ip2n(m);for(let p=1;p<=32;p++)if(pmask(p)===n)return p;return null};
+const netOf=(ip,p)=>ip2n(ip)-ip2n(ip)%2**(32-p);
+const inNet=(ip,net,p)=>isIP(ip)&&netOf(ip,p)===net;
+const MACRE=/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
+const LABEL=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/i;
+const isDomain=d=>d.length<=253&&d.split('.').every(l=>LABEL.test(l));
+const portRange=v=>{const m=/^(\d+)(?:-(\d+))?$/.exec(v.trim());if(!m)return null;const a=+m[1],b=+(m[2]||m[1]);return a>=1&&b<=65535&&a<=b?[a,b]:null};
+
+// ------------------------------------------------------------ UCI
+// The same syntax the router parses. Edits keep comments and the layout of
+// every section that did not change.
+function words(line){
+  const out=[];let cur=null,q=null;
+  for(let i=0;i<line.length;i++){const c=line[i];
+    if(q&&c===q){q=null;continue}
+    if(!q&&(c==="'"||c==='"')){q=c;cur??='';continue}
+    if((!q||q==='"')&&c==='\\'){if(++i>=line.length)throw Error('trailing backslash');cur=(cur??'')+line[i];continue}
+    if(!q&&c==='#'&&cur===null)break;
+    if(!q&&/\s/.test(c)){if(cur!==null)out.push(cur);cur=null;continue}
+    cur=(cur??'')+c;
+  }
+  if(q)throw Error('unterminated quote');
+  if(cur!==null)out.push(cur);
+  return out;
+}
+const quote=v=>"'"+String(v).replace(/'/g,"'\\''")+"'";
+class Section{
+  constructor(kind,name){this.kind=kind;this.name=name;this.opts=new Map();this.lines=[];this.dirty=false;this.removed=false}
+  get(k){const v=this.opts.get(k);return Array.isArray(v)?v[0]:v}
+  list(k){const v=this.opts.get(k);return v==null?[]:Array.isArray(v)?[...v]:v.split(/\s+/).filter(Boolean)}
+  set(k,v){
+    const old=this.opts.get(k);
+    if(v==null||v===''||(Array.isArray(v)&&!v.length)){if(old==null)return this;this.opts.delete(k)}
+    else{v=Array.isArray(v)?v.map(String):String(v);if(JSON.stringify(old)===JSON.stringify(v))return this;this.opts.set(k,v)}
+    this.dirty=true;return this;
+  }
+  render(){
+    const head='config '+this.kind+(this.name?' '+quote(this.name):'');
+    const val=k=>{const v=this.opts.get(k);return Array.isArray(v)?v.map(x=>'\tlist '+k+' '+quote(x)):['\toption '+k+' '+quote(v)]};
+    if(!this.dirty&&this.lines.length)return this.lines;
+    const out=[head],done=new Set();let at=1;
+    for(const l of this.lines.slice(1)){
+      let w=null;try{w=words(l)}catch{}
+      if(w&&(w[0]==='option'||w[0]==='list')&&w.length===3){
+        if(done.has(w[1])||!this.opts.has(w[1]))continue;
+        done.add(w[1]);out.push(...val(w[1]));at=out.length;
+      }else out.push(l);
+    }
+    const add=[...this.opts.keys()].filter(k=>!done.has(k)).flatMap(val);
+    out.splice(at,0,...add);
+    return out;
+  }
+}
+class Uci{
+  constructor(text){
+    this.pre=[];this.secs=[];let cur=null;
+    for(const[i,l]of text.split('\n').entries()){
+      let w;try{w=words(l)}catch(e){throw Error('line '+(i+1)+': '+e.message)}
+      if(w[0]==='config'){cur=new Section(w[1],w[2]||null);cur.lines.push(l);this.secs.push(cur);continue}
+      if(cur){cur.lines.push(l);if((w[0]==='option'||w[0]==='list')&&w.length===3){
+        if(w[0]==='option')cur.opts.set(w[1],w[2]);else{const v=cur.opts.get(w[1]);cur.opts.set(w[1],Array.isArray(v)?[...v,w[2]]:[w[2]])}}}
+      else this.pre.push(l);
+    }
+  }
+  all(kind){return this.secs.filter(s=>s.kind===kind&&!s.removed)}
+  named(kind,name){return this.all(kind).find(s=>s.name===name)}
+  first(kind){return this.all(kind)[0]}
+  ensure(kind,name){return(name?this.named(kind,name):this.first(kind))||this.add(kind,name)}
+  add(kind,name){const s=new Section(kind,name||null);s.dirty=true;this.secs.push(s);return s}
+  remove(s){s.removed=true}
+  toString(){
+    const out=[...this.pre];
+    for(const s of this.secs){if(s.removed)continue;
+      const r=s.render();
+      if(!s.lines.length){while(out.length&&out[out.length-1]==='')out.pop();if(out.length)out.push('')}
+      out.push(...r);
+    }
+    let txt=out.join('\n');if(!txt.endsWith('\n'))txt+='\n';return txt.replace(/\n{3,}/g,'\n\n');
+  }
+}
+
+// ------------------------------------------------------------ API
+class ApiError extends Error{constructor(m,code){super(m);this.code=code}}
 async function api(method,path,body){
-  const r=await fetch('/api/'+path,{method,body,headers:method==='GET'?{}:{'X-ArcGate':'1'}});
-  const t=await r.text();
-  if(r.ok)return t;
-  if(r.status===401&&path!=='login')start();
-  let e=t;try{e=JSON.parse(t).error}catch{}
-  throw Error(e);
+  let r;
+  try{r=await fetch('/api/'+path,{method,body,headers:method==='GET'?{}:{'X-ArcGate':'1'},cache:'no-store'})}
+  catch{throw new ApiError(t('The router did not answer'),0)}
+  const text=await r.text();
+  if(r.ok)return text;
+  let msg=text;try{msg=JSON.parse(text).error}catch{}
+  if(r.status===401&&path!=='login'&&path!=='password'){showLogin();msg=t('Log in')}
+  throw new ApiError(msg,r.status);
 }
-const run=f=>async e=>{e?.preventDefault();try{await f()}catch(x){say(x.message||'The router did not answer',true)}};
-const size=n=>{let u=0;while(n>=1000&&u<4){n/=1000;u++}return n.toFixed(u&&n<100?1:0)+' '+['B','kB','MB','GB','TB'][u]};
-const rate=n=>{n*=8;let u=0;while(n>=1000&&u<3){n/=1000;u++}return n.toFixed(u&&n<100?1:0)+' '+['bit/s','kbit/s','Mbit/s','Gbit/s'][u]};
-const dur=s=>s>=86400?Math.floor(s/86400)+' d '+Math.floor(s%86400/3600)+' h':s>=3600?Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min':Math.floor(s/60)+' min '+s%60+' s';
-// Values are only ever inserted as text: host names come from untrusted devices.
-const list=(el,o)=>el.replaceChildren(...Object.entries(o).flatMap(([k,v])=>[['dt',k],['dd',v]].map(([t,x])=>Object.assign(document.createElement(t),{textContent:x}))));
-const rows=(el,data,none)=>el.replaceChildren(...(data.length?data:[[none]]).map(r=>{const tr=document.createElement('tr');for(const c of r)tr.insertCell().textContent=c;if(!data.length)tr.cells[0].colSpan=9;return tr}));
-async function refresh(){
-  const s=JSON.parse(await api('GET','status')),now=performance.now(),w=s.wan,q=s.dns_hits+s.dns_misses;
-  $('host').textContent=s.hostname;$('ver').textContent='ArcGate '+s.version;document.title=s.hostname+' – ArcGate';
-  list($('wan'),w.ip?{Address:w.ip+'/'+w.prefix,Gateway:w.gateway||'none',DNS:w.dns.join(', ')||'none'}:{State:'Not connected'});
-  rows($('ifs'),s.interfaces.map(i=>{const p=last?.s.interfaces.find(x=>x.name===i.name),t=p&&(now-last.now)/1000,d=k=>p?rate(Math.max(0,i[k]-p[k])/t):'…';
-    return[i.name,i.role.toUpperCase()||'unused',i.up?(i.speed>0?i.speed+' Mbit/s':'up'):'down',d('rx'),d('tx'),size(i.rx),size(i.tx)]}),'No network cards found');
-  rows($('leases'),s.leases.map(l=>[l.name||'unnamed',l.ip,l.mac,dur(l.left)]),'No device has asked for an address yet');
-  list($('sys'),{'LAN address':s.lan_ip,Uptime:dur(s.uptime),Load:s.load,Memory:size((s.mem_total_kb-s.mem_free_kb)*1024)+' of '+size(s.mem_total_kb*1024)+' used',Connections:s.conntrack+' of '+s.conntrack_max,'DNS cache':q?Math.round(100*s.dns_hits/q)+'% of '+q+' queries':'no queries yet',Kernel:s.kernel});
-  last={s,now};
+const FILES=['network','dhcp','firewall','system'];
+const conf={text:{},blocklist:''};
+async function loadConfig(){
+  const got=await Promise.all([...FILES,'blocklist'].map(f=>api('GET','config/'+f)));
+  FILES.forEach((f,i)=>conf.text[f]=got[i]);conf.blocklist=got[4];
 }
-const dirty=()=>$('text').value!==saved;
-async function open_(f){
-  if(dirty()&&!confirm('Discard unsaved changes to '+file+'?'))return;
-  const t=await api('GET','config/'+f);file=f;$('text').value=saved=t;say('');
-  for(const b of $('files').children)b.setAttribute('aria-current',b.textContent===f);
-  $('hint').textContent=f==='blocklist'?'One domain per line, or a hosts file. Subdomains are blocked too.':'UCI syntax, as in OpenWrt. The file is checked before it is saved.';
+const doc=f=>new Uci(conf.text[f]);
+// Validate and save several files at once; only those that changed are sent.
+async function saveFiles(files){
+  const changed=Object.entries(files).filter(([n,v])=>(n==='blocklist'?conf.blocklist:conf.text[n])!==v);
+  if(!changed.length)return false;
+  const enc=new TextEncoder();
+  const body=changed.map(([n,v])=>n+' '+enc.encode(v).length+'\n'+v).join('');
+  await api('POST','config',body);
+  for(const[n,v]of changed)if(n==='blocklist')conf.blocklist=v;else conf.text[n]=v;
+  state.pending=true;renderApply();
+  return true;
 }
-async function save(){await api('PUT','config/'+file,$('text').value);saved=$('text').value;say('Saved '+file+'.')}
-function tab(t){
-  clearInterval(timer);
-  for(const s of['login','status','config','system'])$(s).hidden=s!==t;
-  for(const b of $('nav').children)b.setAttribute('aria-current',b.dataset.tab===t);
-  $('nav').hidden=t==='login';say('');
-  if(t==='status'){const f=run(refresh);f();timer=setInterval(f,2000)}
-  if(t==='config'&&!dirty())run(()=>open_(file))();
+
+// ------------------------------------------------------------ state
+const state={status:null,history:[],pending:false,dirty:false,applying:false,rebooting:false,offline:false,newUrl:null};
+const lanCfg=()=>{try{const l=doc('network').named('interface','lan');const p=mask2p(l.get('netmask')||'')||24;const ip=l.get('ipaddr');return{ip,p,net:netOf(ip,p)}}catch{return{ip:'192.168.1.1',p:24,net:ip2n('192.168.1.0')}}};
+function knownDevices(){
+  const st=state.status,leases=st?st.leases:[],res=[];
+  try{for(const s of doc('dhcp').all('host'))res.push(s)}catch{}
+  const out=[];
+  for(const r of res){const mac=(r.get('mac')||'').toLowerCase();const l=leases.find(l=>mac&&l.mac===mac)||leases.find(l=>l.ip===r.get('ip'));
+    out.push({name:r.get('name')||'',ip:r.get('ip')||'',mac:mac||(l?l.mac:''),lease:l||null,sec:r})}
+  for(const l of leases)if(!out.some(d=>d.lease===l))out.push({name:l.name,ip:l.ip,mac:l.mac,lease:l,sec:null});
+  return out.sort((a,b)=>ip2n(a.ip||'0.0.0.0')-ip2n(b.ip||'0.0.0.0'));
+}
+const nameOf=ip=>{const d=knownDevices().find(d=>d.ip===ip);return d&&d.name||''};
+
+// ------------------------------------------------------------ status polling
+let pollTimer;
+async function poll(){
+  clearTimeout(pollTimer);
+  if(document.visibilityState!=='hidden'){
+    try{
+      const st=JSON.parse(await api('GET','status'));
+      const now=performance.now(),prev=state.status;
+      const wan=st.interfaces.find(i=>i.role==='wan'),pw=prev&&prev.interfaces.find(i=>i.role==='wan');
+      if(wan&&pw&&prev._at){const dt=(now-prev._at)/1000;if(dt>0.2)state.history.push({at:Date.now(),rx:Math.max(0,wan.rx-pw.rx)/dt,tx:Math.max(0,wan.tx-pw.tx)/dt})}
+      if(state.history.length>150)state.history.splice(0,state.history.length-150);
+      st._at=now;state.status=st;state.pending=st.pending;
+      if(state.offline){state.offline=false;if(state.applying||state.rebooting)finishApply()}
+      renderApply();refreshPage();
+    }catch(e){if(e.code===0&&!state.offline){state.offline=true;renderApply()}if(e.code===401)return}
+  }
+  pollTimer=setTimeout(poll,2000);
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&state.status)poll()});
+
+// ------------------------------------------------------------ apply
+// After an apply the router answers to its LAN address, its name and name.domain only.
+function nextUrl(){
+  const ip=lanCfg().ip,host=doc('system').first('system')?.get('hostname')||'arcgate',dom=doc('dhcp').first('dnsmasq')?.get('domain')||'lan',loc=location.hostname;
+  if(isIP(loc))return loc===ip?null:'http://'+ip+'/';
+  return loc===host||loc===host+'.'+dom?null:'http://'+host+'.'+dom+'/';
+}
+async function apply(){
+  const next=nextUrl();
+  state.applying=true;renderApply();
+  try{await api('POST','apply')}catch(e){state.applying=false;renderApply();return toast(e.message,true)}
+  if(next){state.newUrl=next;clearTimeout(pollTimer);renderApply();return}
+  setTimeout(()=>{state.offline=true;poll()},1500);
+}
+function finishApply(){const r=state.rebooting;state.applying=state.rebooting=false;if(!r)toast(t('Changes applied.'))}
+function renderApply(){
+  const el=$('#applybar');if(!el)return;
+  fill(el,);
+  if(state.newUrl){el.append(h('div',{class:'applybar'},h('span',{class:'grow'},t('The router now answers at {url}',{url:''}),h('a',{href:state.newUrl},state.newUrl))));return}
+  if(state.rebooting)el.append(h('div',{class:'applybar'},h('span',{class:'grow'},t('Rebooting. This page reconnects by itself.'))));
+  else if(state.applying)el.append(h('div',{class:'applybar'},h('span',{class:'grow'},h('b',{},t('Applying…')),' ',t('The network restarts for a moment.'))));
+  else if(state.offline)el.append(h('div',{class:'applybar'},h('span',{class:'grow'},t('Connection lost, retrying…'))));
+  else if(state.pending)el.append(h('div',{class:'applybar',role:'status'},h('span',{class:'grow'},h('b',{},t('Saved changes are not active yet.')),' ',t('The network restarts for a moment.')),h('button',{class:'primary',onclick:apply},t('Apply now'))));
+}
+
+// ------------------------------------------------------------ shell & routing
+const ICONS={
+  overview:'M3 12l9-8 9 8M5 10v10h14V10',devices:'M4 5h16v11H4zM2 20h20M9 16v4M15 16v4',internet:'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
+  lan:'M4 4h6v6H4zM14 14h6v6h-6zM7 10v4h10v0M17 14v-4',firewall:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',dns:'M4 6h16M4 12h16M4 18h10M18 16l3 3M21 16l-3 3',system:'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-1-3-2 .2-1.5-1.5L16.7 4l-3-1-1 2h-1.4l-1-2-3 1 .2 2L6 7.5 4 7.3 3 10.3l2 1v1.4l-2 1 1 3 2-.2L7.5 18l-.2 2 3 1 1-2h1.4l1 2 3-1-.2-2 1.5-1.5 2 .2 1-3-2-1z'};
+const PAGES=[['overview','Overview'],['devices','Devices'],['internet','Internet'],['lan','Local network'],['firewall','Firewall'],['dns','DNS & blocking'],['system','System']];
+let page='overview',pageApi={};
+function shell(){
+  document.documentElement.lang=lang();
+  const st=state.status,host=st?st.hostname:'ArcGate';
+  fill($('#app'),
+    h('header',{class:'top'},h('div',{class:'logo','aria-hidden':'true'},'A'),h('h1',{id:'hostname'},host),h('span',{class:'ver dim',id:'ver'},st?'ArcGate '+st.version:''),h('span',{class:'grow'}),h('span',{id:'netstate'})),
+    h('div',{class:'shell'},
+      h('nav',{class:'side','aria-label':t('Settings')},PAGES.map(([id,label])=>h('a',{href:'#'+id,'aria-current':id===page?'page':null},s('svg',{viewBox:'0 0 24 24','aria-hidden':'true'},s('path',{d:ICONS[id]})),t(label)))),
+      h('main',{},h('div',{id:'applybar'}),h('div',{id:'page'}))));
+  renderApply();
+}
+function go(){
+  if(!conf.text.network)return;
+  const want=(location.hash.slice(1)||'overview');
+  if(!PAGES.some(p=>p[0]===want)){location.hash='overview';return}
+  if(state.dirty&&want!==page&&!confirm(t('Discard unsaved changes?'))){history.replaceState(null,'','#'+page);return}
+  page=want;state.dirty=false;shell();renderPage();window.scrollTo(0,0);
+}
+window.addEventListener('hashchange',go);
+window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.returnValue=''}});
+function renderPage(){
+  pageApi={};
+  const el=$('#page');fill(el,);
+  try{({overview,devices,internet,lan,firewall,dns,system})[page](el)}catch(e){el.append(h('div',{class:'note bad'},String(e.message||e)))}
+  refreshPage();
+}
+function refreshPage(){
+  const st=state.status;if(!st)return;
+  const hn=$('#hostname');if(hn){hn.textContent=st.hostname;$('#ver').textContent='ArcGate '+st.version;document.title=st.hostname+' · ArcGate'}
+  const ns=$('#netstate');if(ns)fill(ns,st.wan.ip?h('span',{class:'state good'},t('Online')):h('span',{class:'state bad'},t('Not connected')));
+  if(pageApi.live)pageApi.live(st);
+}
+const head=(title,sub)=>h('div',{class:'head'},h('h2',{},title),sub&&h('p',{class:'dim'},sub));
+// A form page: tracks edits, offers Save / Discard, and validates on save.
+function formPage(el,build,save){
+  const form=h('form',{class:'form',novalidate:true});
+  const bar=h('div',{class:'savebar',hidden:true},h('span',{class:'grow dim'},t('Unsaved changes')),
+    h('button',{type:'button',onclick:()=>{state.dirty=false;renderPage()}},t('Discard')),
+    h('button',{type:'submit',class:'primary'},t('Save and apply')));
+  build(form);
+  form.append(bar);
+  const mark=()=>{state.dirty=true;bar.hidden=false};
+  form.addEventListener('input',mark);form.addEventListener('change',mark);
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    for(const x of form.querySelectorAll('[aria-invalid]'))x.removeAttribute('aria-invalid');
+    for(const x of form.querySelectorAll('small.err'))x.textContent='';
+    const errs=[];const bad=(input,msg)=>{errs.push(input);input.setAttribute('aria-invalid','true');const s=input.closest('.field')?.querySelector('small.err');if(s)s.textContent=msg};
+    let files;try{files=save(bad)}catch(x){return toast(x.message,true)}
+    if(errs.length){errs[0].focus();return}
+    try{const changed=await saveFiles(files);state.dirty=false;bar.hidden=true;if(changed)apply();else toast(t('Saved.'))}
+    catch(x){toast(x.message,true)}
+  });
+  el.append(form);
+}
+function field(label,input,hint){return h('label',{class:'field'},h('span',{},label),input,hint&&h('small',{},hint),h('small',{class:'err','aria-live':'polite'}))}
+function sw(label,hint,checked,props){const i=h('input',{type:'checkbox',role:'switch',checked,...props});return[h('label',{class:'switch'},i,h('span',{},h('b',{},label),hint&&h('small',{},hint))),i]}
+function seg(name,options,value,onchange){
+  return h('div',{class:'seg',role:'radiogroup'},options.map(([v,label])=>h('label',{},h('input',{type:'radio',name,value:v,checked:v===value,onchange:()=>onchange(v)}),label)));
+}
+function card(title,...kids){return h('section',{class:'card'},title&&h('h3',{},title),...kids)}
+function dialog(title,build,onsave){
+  const d=h('dialog',{'aria-label':title});
+  const form=h('form',{method:'dialog',novalidate:true});
+  const close=()=>{d.close();d.remove()};
+  form.append(h('h3',{},title));build(form);
+  form.append(h('div',{class:'bar'},h('button',{type:'button',onclick:close},t('Cancel')),h('button',{class:'primary',type:'submit'},t('Save'))));
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    for(const x of form.querySelectorAll('[aria-invalid]'))x.removeAttribute('aria-invalid');
+    for(const x of form.querySelectorAll('small.err'))x.textContent='';
+    let first=null;const bad=(input,msg)=>{first??=input;input.setAttribute('aria-invalid','true');const s=input.closest('.field')?.querySelector('small.err');if(s)s.textContent=msg};
+    try{const files=onsave(bad);if(first)return first.focus();if(await saveFiles(files))apply();close();renderPage()}
+    catch(x){toast(x.message,true)}
+  });
+  d.addEventListener('close',()=>d.remove());
+  document.body.append(d);d.append(form);d.showModal();
+  form.querySelector('input,select')?.focus();
+}
+
+// ------------------------------------------------------------ overview
+function overview(el){
+  const inet=h('section',{class:'card'}),traffic=h('section',{class:'card wide'}),devs=h('section',{class:'card'}),router=h('section',{class:'card'}),ports=h('section',{class:'card wide'});
+  el.append(head(t('Overview')),h('div',{class:'grid'},inet,devs,router,traffic,ports));
+  const chart=trafficChart();
+  traffic.append(h('div',{class:'cardhead'},h('h3',{},t('Traffic')),h('span',{class:'dim small'},t('Internet traffic over the last minutes'))),chart.el);
+  pageApi.live=st=>{
+    const w=st.wan,wif=st.interfaces.find(i=>i.role==='wan');
+    const proto=(()=>{try{return doc('network').named('interface','wan')?.get('proto')||'dhcp'}catch{return'dhcp'}})();
+    fill(inet,h('div',{class:'cardhead'},h('h3',{},t('Internet')),h('a',{href:'#internet',class:'small'},t('Settings'))),
+      w.ip?[h('p',{},h('span',{class:'state good'},t('Connected'))),h('dl',{class:'kv',style:'margin-top:.75rem'},h('dt',{},t('Public address')),h('dd',{class:'mono'},w.ip+'/'+w.prefix),h('dt',{},t('Gateway')),h('dd',{class:'mono'},w.gateway||t('none')),h('dt',{},t('DNS servers')),h('dd',{class:'mono'},w.dns.join(', ')||t('none')))]
+      :[h('p',{},h('span',{class:proto==='none'?'state off':'state bad'},proto==='none'?t('Off'):t('Not connected'))),
+        h('p',{class:'dim'},proto==='none'?t('The internet connection is turned off.'):wif&&!wif.up?t('No cable detected on {dev}. Plug the modem or the provider\'s line into that port.',{dev:wif.name}):t('Cable connected on {dev}, waiting for an address from the provider.',{dev:wif?wif.name:'WAN'}))]);
+    const online=knownDevices().filter(d=>d.lease);
+    fill(devs,h('div',{class:'cardhead'},h('h3',{},t('Devices')),h('a',{href:'#devices',class:'small'},t('All devices'))),
+      h('p',{class:'big num'},t('{n} connected',{n:online.length})),
+      online.length?h('ul',{style:'margin:.5rem 0 0;padding-left:1.1rem'},online.slice(0,6).map(d=>h('li',{},d.name||h('span',{class:'dim'},t('unnamed')),' ',h('span',{class:'dim mono small'},d.ip))),online.length>6?h('li',{class:'dim'},'…'):null)
+      :h('p',{class:'dim'},t('No device has asked for an address yet.')));
+    const used=st.mem_total_kb-st.mem_free_kb,q=st.dns_hits+st.dns_misses;
+    const meter=(a,b)=>h('div',{class:'meter','aria-hidden':'true'},h('i',{style:'width:'+Math.min(100,b?100*a/b:0).toFixed(1)+'%'}));
+    fill(router,h('h3',{},t('Router')),h('dl',{class:'kv'},
+      h('dt',{},t('Uptime')),h('dd',{},dur(st.uptime)),
+      h('dt',{},t('Memory')),h('dd',{},t('{a} of {b}',{a:bytes(used*1024),b:bytes(st.mem_total_kb*1024)}),meter(used,st.mem_total_kb)),
+      h('dt',{},t('Connections')),h('dd',{},t('{a} of {b}',{a:st.conntrack,b:st.conntrack_max}),meter(st.conntrack,st.conntrack_max)),
+      h('dt',{},t('DNS cache')),h('dd',{},q?t('{p}% answered from cache',{p:Math.round(100*st.dns_hits/q)}):t('no queries yet')),
+      h('dt',{},t('Software')),h('dd',{},'ArcGate '+st.version+' · Linux '+st.kernel)));
+    fill(ports,h('h3',{},t('Ports')),h('div',{class:'ports'},st.interfaces.map(i=>h('div',{class:'port'},
+      h('b',{class:'mono'},i.name),h('span',{class:'badge'+(i.role==='wan'?' wan':'')},i.role?t(i.role.toUpperCase()):t('unused')),' ',
+      h('span',{class:'small '+(i.up?'':'dim')},i.up?(i.speed>0?(i.speed>=1000?i.speed/1000+' Gbit/s':i.speed+' Mbit/s'):t('link up')):t('no cable'))))));
+    chart.update(state.history);
+  };
+}
+// Two series over time: download and upload on the internet port.
+function trafficChart(){
+  const H=170,PADL=64,PADB=22;
+  const legend=h('div',{class:'legend'}),box=h('div',{class:'chart'}),tip=h('div',{class:'tip',hidden:true});
+  const table=h('tbody');
+  const el=h('div',{},legend,box,h('details',{},h('summary',{},t('Show values')),h('div',{class:'tablewrap'},h('table',{},h('thead',{},h('tr',{},h('th',{},t('Time')),h('th',{},t('Download')),h('th',{},t('Upload')))),table))));
+  let data=[],hover=null;
+  const series=[['rx','Download','var(--series-1)'],['tx','Upload','var(--series-2)']];
+  function nice(v){const p=10**Math.floor(Math.log10(v));for(const m of[1,2,2.5,5,10])if(m*p>=v)return m*p;return 10*p}
+  function draw(){
+    const W=Math.max(260,box.clientWidth||600);
+    const last=data[data.length-1];
+    fill(legend,...series.map(([k,label,c])=>h('span',{},h('i',{style:'background:'+c}),t(label),h('b',{},last?bits(last[k]):'–'))));
+    const maxv=nice(Math.max(1000/8*10,...data.map(d=>Math.max(d.rx,d.tx))));
+    // The newest sample sits at the right edge; the plot fills up leftwards.
+    const step=(W-PADL-8)/149,x=i=>W-8-(data.length-1-i)*step,y=v=>8+(H-8-PADB)*(1-v/maxv);
+    const g=s('g',{class:'grid'});
+    for(const f of[0,.5,1]){g.append(s('line',{x1:PADL,x2:W-8,y1:y(maxv*f),y2:y(maxv*f)}));g.append(s('text',{x:PADL-8,y:y(maxv*f)+4,'text-anchor':'end'},bits(maxv*f)))}
+    g.append(s('text',{x:PADL,y:H-2},t('{n} min ago',{n:5})),s('text',{x:W-8,y:H-2,'text-anchor':'end'},t('now')));
+    const svg=s('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':t('Internet traffic over the last minutes')+(last?': '+t('Download')+' '+bits(last.rx)+', '+t('Upload')+' '+bits(last.tx):'')},g);
+    if(data.length<2){svg.append(s('text',{x:(W+PADL)/2,y:H/2,'text-anchor':'middle'},t('Measuring…')))}
+    else for(const[k,,c]of series)svg.append(s('path',{d:data.map((d,i)=>(i?'L':'M')+x(i).toFixed(1)+','+y(d[k]).toFixed(1)).join(''),fill:'none',stroke:c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));
+    if(hover!=null&&data[hover]){
+      const d=data[hover],hx=x(hover);
+      svg.append(s('line',{x1:hx,x2:hx,y1:8,y2:H-PADB,stroke:'var(--dim)','stroke-width':1}));
+      for(const[k,,c]of series)svg.append(s('circle',{cx:hx,cy:y(d[k]),r:4,fill:c,stroke:'var(--panel)','stroke-width':2}));
+      const ago=Math.round((Date.now()-d.at)/1000);
+      fill(tip,h('div',{class:'dim'},ago<3?t('now'):t('{n} s ago',{n:ago})),...series.map(([k,label,c])=>h('div',{},h('i',{style:'background:'+c}),t(label)+' ',h('b',{},bits(d[k])))));
+      tip.hidden=false;
+      const tw=tip.offsetWidth||150;tip.style.left=Math.min(Math.max(0,hx+12),W-tw)+'px';if(hx+12+tw>W)tip.style.left=Math.max(0,hx-12-tw)+'px';
+    }else tip.hidden=true;
+    fill(box,svg,tip);
+    const pick=e=>{const r=svg.getBoundingClientRect(),px=(e.clientX-r.left)*W/r.width;let best=null,bd=1e9;data.forEach((_,i)=>{const dd=Math.abs(x(i)-px);if(dd<bd){bd=dd;best=i}});if(best!==hover){hover=best;draw()}};
+    svg.addEventListener('pointermove',pick);svg.addEventListener('pointerdown',pick);
+    svg.addEventListener('pointerleave',()=>{hover=null;draw()});
+    fill(table,...data.slice(-30).reverse().map(d=>h('tr',{},h('td',{},new Date(d.at).toLocaleTimeString(lang())),h('td',{},bits(d.rx)),h('td',{},bits(d.tx)))));
+  }
+  new ResizeObserver(()=>draw()).observe(box);
+  return{el,update(d){data=d;draw()}};
+}
+
+// ------------------------------------------------------------ devices
+function devices(el){
+  const lc=lanCfg(),dom=(doc('dhcp').first('dnsmasq')?.get('domain'))||'lan';
+  const q=h('input',{type:'search',class:'search',placeholder:t('Search'),'aria-label':t('Search'),oninput:()=>list()});
+  const body=h('tbody');
+  el.append(head(t('Devices on your network'),t('A reserved device always gets the same address, and its name works in the local network (e.g. {ex}).',{ex:'nas.'+dom})),
+    h('section',{class:'card'},h('div',{class:'cardhead'},q,h('span',{class:'grow',style:'flex:1'}),h('button',{class:'primary',onclick:()=>reserve(null)},'+ '+t('Add reservation'))),
+      h('div',{class:'tablewrap'},h('table',{class:'cards'},h('thead',{},h('tr',{},h('th',{},t('Name')),h('th',{},t('Address')),h('th',{},t('MAC address')),h('th',{},t('Status')),h('th',{},h('span',{class:'sr'},t('Options'))))),body))));
+  let shown='';
+  function list(){
+    const f=q.value.trim().toLowerCase();
+    const all=knownDevices(),ds=all.filter(d=>!f||[d.name,d.ip,d.mac].some(v=>v&&v.toLowerCase().includes(f)));
+    // Redraw only on a visible change: a button must not vanish under a finger.
+    const key=JSON.stringify(ds.map(d=>[d.name,d.ip,d.mac,!!d.sec,d.lease&&Math.floor(d.lease.left/60)]))+f;
+    if(key===shown)return;shown=key;
+    fill(body,...ds.map(d=>h('tr',{},
+      h('td',{},d.name||h('span',{class:'dim'},t('unnamed'))),
+      h('td',{class:'mono'},d.ip),
+      h('td',{class:'mono small'},d.mac||'–'),
+      h('td',{},d.lease?h('span',{class:'state good'},t('Online')):h('span',{class:'state off'},t('offline')),
+        h('span',{class:'sub'},[d.sec?t('Reserved'):null,d.lease?t('lease ends in {t}',{t:dur(d.lease.left)}):null].filter(Boolean).join(' · '))),
+      h('td',{class:'act'},
+        d.sec?[h('button',{class:'link',onclick:()=>reserve(d)},t('Edit')),h('button',{class:'link danger',onclick:()=>unreserve(d)},t('Remove'))]
+             :h('button',{class:'link',onclick:()=>reserve(d)},t('Reserve')),
+        h('button',{class:'link',onclick:()=>forwardDialog(-1,d.ip)},t('Forward ports'))))));
+    if(!ds.length)body.append(h('tr',{},h('td',{colspan:5,class:'empty'},all.length?t('No device matches.'):t('No device has asked for an address yet.'))));
+  }
+  pageApi.live=()=>{if(!document.querySelector('dialog'))list()};
+  list();
+  function unreserve(d){
+    if(!confirm(t('Remove reservation for {name}?',{name:d.name})))return;
+    const x=doc('dhcp');const sec=x.all('host').find(s=>s.get('name')===d.sec.get('name'));if(sec)x.remove(sec);
+    saveFiles({dhcp:x.toString()}).then(c=>{if(c)apply();renderPage()},e=>toast(e.message,true));
+  }
+  function reserve(d){
+    const name=h('input',{value:d?d.name:'',required:true,autocomplete:'off',spellcheck:false});
+    const mac=h('input',{value:d?d.mac:'',placeholder:'02:00:00:00:00:01',class:'mono',autocomplete:'off',spellcheck:false});
+    const ip=h('input',{value:d?d.ip:'',class:'mono',inputmode:'decimal',autocomplete:'off'});
+    dialog(t('Address reservation'),f=>f.append(field(t('Name'),name,t('Letters, digits and hyphens only')),field(t('MAC address'),mac),field(t('IP address'),ip)),bad=>{
+      const x=doc('dhcp'),mine=d&&d.sec?x.all('host').find(s=>s.get('name')===d.sec.get('name')):null;
+      const others=x.all('host').filter(s=>s!==mine);
+      const n=name.value.trim().toLowerCase(),m=mac.value.trim().toLowerCase().replace(/-/g,':'),a=ip.value.trim();
+      if(!LABEL.test(n))bad(name,t('Letters, digits and hyphens only'));
+      else if(others.some(s=>(s.get('name')||'').toLowerCase()===n))bad(name,t('Already used by {name}',{name:n}));
+      if(m&&!MACRE.test(m))bad(mac,t('Not a valid MAC address'));
+      else if(m&&others.some(s=>(s.get('mac')||'').toLowerCase()===m))bad(mac,t('Already used by {name}',{name:others.find(s=>(s.get('mac')||'').toLowerCase()===m).get('name')}));
+      if(!isIP(a))bad(ip,t('Not a valid address'));
+      else if(!inNet(a,lc.net,lc.p))bad(ip,t('Outside the local network {net}',{net:n2ip(lc.net)+'/'+lc.p}));
+      else if(a===lc.ip)bad(ip,t('That is the router\'s own address'));
+      else if(others.some(s=>s.get('ip')===a))bad(ip,t('Already used by {name}',{name:others.find(s=>s.get('ip')===a).get('name')}));
+      const sec=mine||x.add('host');
+      sec.set('name',n).set('mac',m).set('ip',a);
+      return{dhcp:x.toString()};
+    });
+  }
+}
+
+// ------------------------------------------------------------ internet
+const MASKS=[8,16,20,21,22,23,24,25,26,27,28,29,30];
+function internet(el){
+  el.append(head(t('Internet connection'),t('How the router connects to your provider.')));
+  const st=state.status,box=h('section',{class:'card'});el.append(box);
+  formPage(box,f=>{
+    const net=doc('network'),w=net.named('interface','wan');
+    let proto=w?(w.get('proto')||'dhcp'):'none';
+    const ip=h('input',{value:w?.get('ipaddr')||'',class:'mono',inputmode:'decimal'}),nm=h('input',{value:w?.get('netmask')||'255.255.255.0',class:'mono',placeholder:t('e.g. 255.255.255.0 or 24')}),gw=h('input',{value:w?.get('gateway')||'',class:'mono',inputmode:'decimal'});
+    const stat=h('div',{class:'cols'},field(t('IP address'),ip),field(t('Subnet mask'),nm),field(t('Gateway'),gw));
+    const nics=st?st.interfaces:[],dev=w?.get('device')||'eth1';
+    const devSel=h('select',{},[...new Set([...nics.map(i=>i.name),dev])].map(n=>{const i=nics.find(x=>x.name===n);return h('option',{value:n,selected:n===dev},n+(i?' · '+(i.up?t('link up'):t('no cable')):''))}));
+    const [peerL,peer]=sw(t('Use the provider\'s DNS servers'),t('Off: only the servers below are used.'),(w?.get('peerdns')??'1')!=='0');
+    const dns=h('input',{value:(w?w.list('dns'):[]).join(' '),class:'mono',placeholder:'9.9.9.9 1.1.1.1'});
+    const presets=h('div',{class:'chips'},[['Quad9','9.9.9.9'],['Cloudflare','1.1.1.1'],['Google','8.8.8.8']].map(([n,a])=>h('button',{type:'button',onclick:()=>{const l=dns.value.split(/[\s,]+/).filter(Boolean);if(!l.includes(a))l.push(a);dns.value=l.join(' ');dns.dispatchEvent(new Event('input',{bubbles:true}))}},'+ '+n+' '+a)));
+    const up=+(w?.get('upload')||0);
+    const [shapeL,shape]=sw(t('Limit upload speed (smart queue)'),t('Keeps calls and games responsive while something uploads. Set it to about 95% of your line\'s upload speed.'),up>0);
+    const mbit=h('input',{type:'number',min:0.1,step:0.1,value:up?up/1000:'',inputmode:'decimal'});
+    const mbitF=field(t('Upload speed (Mbit/s)'),mbit);
+    const details=h('div',{class:'form'});
+    const show=()=>{stat.hidden=proto!=='static';details.hidden=proto==='none';mbitF.hidden=!shape.checked};
+    shape.addEventListener('change',show);
+    f.append(h('fieldset',{},h('legend',{},t('Connection type')),seg('proto',[['dhcp',t('Automatic (DHCP)')],['static',t('Static address')],['none',t('Off')]],proto,v=>{proto=v;show()}),h('p',{class:'hint'},t('Most providers and modems hand out an address automatically.'))),
+      stat,details);
+    const dnsF=field(t('Additional DNS servers'),dns,t('Separated by spaces or commas.'));dnsF.insertBefore(presets,dnsF.lastChild);
+    details.append(field(t('Internet port'),devSel,t('The port the modem is plugged into.')),peerL,dnsF,shapeL,mbitF);
+    show();
+    pageApi.save=bad=>{
+      const x=doc('network'),lc=lanCfg();let s=x.named('interface','wan');
+      if(proto==='none'){if(s)s.set('proto','none');return{network:x.toString()}}
+      s??=x.add('interface','wan');
+      s.set('proto',proto).set('device',devSel.value);
+      if(proto==='static'){
+        const p=mask2p(nm.value.trim());
+        if(!isIP(ip.value.trim()))bad(ip,t('Not a valid address'));
+        if(p==null)bad(nm,t('Not a valid address'));
+        if(!isIP(gw.value.trim()))bad(gw,t('Not a valid address'));
+        else if(p!=null&&isIP(ip.value.trim())&&!inNet(gw.value.trim(),netOf(ip.value.trim(),p),p))bad(gw,t('Outside the local network {net}',{net:n2ip(netOf(ip.value.trim(),p))+'/'+p}));
+        if(p!=null)s.set('ipaddr',ip.value.trim()).set('netmask',n2ip(pmask(p))).set('gateway',gw.value.trim());
+      }else for(const k of['ipaddr','netmask','gateway'])s.set(k,null);
+      const l=dns.value.split(/[\s,]+/).filter(Boolean);
+      if(l.some(a=>!isIP(a)))bad(dns,t('Not a valid address'));
+      s.set('dns',l).set('peerdns',peer.checked?null:'0');
+      if(shape.checked){const v=parseFloat(mbit.value);if(!(v>0&&v<=100000))bad(mbit,t('Required'));else s.set('upload',String(Math.round(v*1000)))}else s.set('upload',null);
+      return{network:x.toString()};
+    };
+  },bad=>pageApi.save(bad));
+}
+
+// ------------------------------------------------------------ local network
+function lan(el){
+  el.append(head(t('Local network'),t('Address and DHCP for the devices at home.')));
+  const st=state.status,box=h('section',{class:'card'});el.append(box);
+  formPage(box,f=>{
+    const net=doc('network'),l=net.named('interface','lan'),d=doc('dhcp'),pool=d.named('dhcp','lan'),dm=d.first('dnsmasq');
+    const w=net.named('interface','wan'),wdev=w?.get('device')||'eth1';
+    const lc=lanCfg();
+    const ip=h('input',{value:lc.ip,class:'mono',inputmode:'decimal'});
+    const nm=h('select',{},MASKS.filter(p=>p>=8&&p<=30).map(p=>h('option',{value:p,selected:p===lc.p},n2ip(pmask(p))+'  (/'+p+')')));
+    const nics=(st?st.interfaces:[]).map(i=>i.name).filter(n=>n!==wdev),cur=l.list('ports');
+    let mode=cur.length?'some':'all';
+    const checks=nics.map(n=>{const c=h('input',{type:'checkbox',value:n,checked:cur.includes(n)});return[n,c]});
+    const portBox=h('div',{class:'chips',style:'gap:1rem'},checks.map(([n,c])=>h('label',{},c,' ',h('span',{class:'mono'},n))));
+    const on=!pool||!['1','on','true','yes','enabled'].includes(pool.get('ignore')||'');
+    const [dhcpL,dhcpOn]=sw(t('Hand out addresses automatically (DHCP server)'),t('Turn off only if another device on the network does it.'),on);
+    const start=+(pool?.get('start')||100),limit=+(pool?.get('limit')||150);
+    const bcast=lc.net+2**(32-lc.p)-1;
+    const first=h('input',{value:n2ip(Math.min(lc.net+start,bcast-1)),class:'mono',inputmode:'decimal'}),last=h('input',{value:n2ip(Math.min(lc.net+start+limit-1,bcast-1)),class:'mono',inputmode:'decimal'});
+    const count=h('small',{class:'hint'});
+    const lt=pool?.get('leasetime')||'12h';
+    const LT=[['1h','1 hour'],['6h','6 hours'],['12h','12 hours'],['1d','1 day'],['7d','1 week']];
+    if(!LT.some(x=>x[0]===lt))LT.push([lt,lt]);
+    const lease=h('select',{},LT.map(([v,label])=>h('option',{value:v,selected:v===lt},t(label))));
+    const domain=h('input',{value:dm?.get('domain')||'lan',spellcheck:false});
+    const dhcpBox=h('div',{class:'form'},h('div',{class:'cols'},field(t('First address'),first),field(t('Last address'),last)),count,h('div',{class:'cols'},field(t('Lease time'),lease)));
+    const moveNote=h('p',{class:'note',hidden:true},t('Reservations and port forwards move to the new network too.'));
+    const upd=()=>{dhcpBox.hidden=!dhcpOn.checked;portBox.hidden=mode!=='some';
+      const a=first.value.trim(),b=last.value.trim();count.textContent=isIP(a)&&isIP(b)&&ip2n(b)>=ip2n(a)?t('{n} addresses',{n:ip2n(b)-ip2n(a)+1}):'';
+      const p=+nm.value,v=ip.value.trim();moveNote.hidden=!(isIP(v)&&p===lc.p&&netOf(v,p)!==lc.net)};
+    f.addEventListener('input',upd);f.addEventListener('change',upd);
+    f.append(h('div',{class:'cols'},field(t('Router address'),ip,t('Devices open the settings at this address.')),field(t('Subnet mask'),nm)),moveNote,
+      h('fieldset',{},h('legend',{},t('LAN ports')),seg('ports',[['all',t('All ports except the internet port')],['some',t('Only these ports')]],mode,v=>{mode=v;upd()}),portBox),
+      dhcpL,dhcpBox,field(t('Local domain'),domain,t('Devices are reachable as name.{d}',{d:dm?.get('domain')||'lan'})));
+    upd();
+    pageApi.save=bad=>{
+      const x=doc('network'),y=doc('dhcp'),z=doc('firewall');
+      const v=ip.value.trim(),p=+nm.value;
+      if(!isIP(v))return bad(ip,t('Not a valid address')),{};
+      const n=netOf(v,p),b=n+2**(32-p)-1;
+      if(ip2n(v)===n||ip2n(v)===b)bad(ip,t('Not a valid address'));
+      const s=x.ensure('interface','lan');s.set('proto',s.get('proto')||'static').set('ipaddr',v).set('netmask',n2ip(pmask(p)));
+      if(mode==='some'){const sel=checks.filter(([,c])=>c.checked).map(([n])=>n);if(!sel.length)bad(checks[0]?.[1]||ip,t('Required'));s.set('ports',sel)}else s.set('ports',null);
+      // Same mask, new network: keep every device's host part.
+      if(p===lc.p&&n!==lc.net){
+        const mv=a=>isIP(a)&&inNet(a,lc.net,lc.p)?n2ip(n+ip2n(a)-lc.net):a;
+        for(const h_ of y.all('host'))h_.set('ip',mv(h_.get('ip')));
+        for(const r of z.all('redirect'))r.set('dest_ip',mv(r.get('dest_ip')));
+      }
+      const pl=y.ensure('dhcp','lan');
+      if(dhcpOn.checked){
+        const a=first.value.trim(),e=last.value.trim(),newFirst=p===lc.p&&n!==lc.net&&inNet(a,lc.net,lc.p)?n2ip(n+ip2n(a)-lc.net):a,newLast=p===lc.p&&n!==lc.net&&inNet(e,lc.net,lc.p)?n2ip(n+ip2n(e)-lc.net):e;
+        if(!inNet(newFirst,n,p)||ip2n(newFirst)===n||ip2n(newFirst)===b)bad(first,t('Outside the local network {net}',{net:n2ip(n)+'/'+p}));
+        if(!inNet(newLast,n,p)||ip2n(newLast)===b)bad(last,t('Outside the local network {net}',{net:n2ip(n)+'/'+p}));
+        else if(isIP(newFirst)&&ip2n(newLast)<ip2n(newFirst))bad(last,t('The last address comes before the first'));
+        if(isIP(newFirst)&&isIP(newLast))pl.set('start',String(ip2n(newFirst)-n)).set('limit',String(ip2n(newLast)-ip2n(newFirst)+1));
+        pl.set('leasetime',lease.value).set('ignore',null);
+      }else pl.set('ignore','1');
+      const dv=domain.value.trim().toLowerCase();if(!isDomain(dv))bad(domain,t('Not a valid domain'));else y.ensure('dnsmasq').set('domain',dv);
+      return{network:x.toString(),dhcp:y.toString(),firewall:z.toString()};
+    };
+  },bad=>pageApi.save(bad));
+}
+
+// ------------------------------------------------------------ firewall
+const PROTOS=[['tcp','TCP'],['udp','UDP'],['tcpudp','TCP + UDP']];
+const protoName=p=>(PROTOS.find(x=>x[0]===p)||[0,p||'TCP + UDP'])[1];
+function deviceSelect(ip){
+  const ds=knownDevices().filter(d=>d.ip);
+  const sel=h('select',{},ds.map(d=>h('option',{value:d.ip,selected:d.ip===ip},(d.name||t('unnamed'))+' · '+d.ip)),h('option',{value:'',selected:!!ip&&!ds.some(d=>d.ip===ip)||!ds.length},t('Other address…')));
+  const other=h('input',{value:ds.some(d=>d.ip===ip)?'':ip||'',class:'mono',inputmode:'decimal','aria-label':t('IP address'),placeholder:t('IP address')});
+  const upd=()=>{other.hidden=sel.value!==''};sel.addEventListener('change',upd);upd();
+  return{el:h('div',{style:'display:grid;gap:.4rem'},sel,other),value:()=>sel.value||other.value.trim(),input:()=>sel.value?sel:other};
+}
+function forwardDialog(idx,ip){
+  const lc=lanCfg(),sec=idx>=0?doc('firewall').all('redirect')[idx]:null;
+  const name=h('input',{value:sec?.get('name')||'',spellcheck:false});
+  const proto=h('select',{},PROTOS.map(([v,l])=>h('option',{value:v,selected:v===(sec?.get('proto')||'tcp')},l)));
+  const ext=h('input',{value:sec?.get('src_dport')||'',inputmode:'numeric',class:'mono'});
+  const intl=h('input',{value:sec?.get('dest_port')||'',inputmode:'numeric',class:'mono',placeholder:t('Same as external')});
+  const dev=deviceSelect(sec?.get('dest_ip')||ip||'');
+  dialog(t('Port forwarding'),f=>{const df=field(t('Device'),dev.el);f.append(field(t('Name'),name),h('div',{class:'cols'},field(t('Protocol'),proto),field(t('External port'),ext,t('Number or range, e.g. 8080 or 6000-6100'))),df,field(t('Internal port'),intl))},bad=>{
+    const x=doc('firewall'),s=idx>=0?x.all('redirect')[idx]:x.add('redirect');
+    const r=portRange(ext.value),a=dev.value(),ip_=dev.input(),ip2=intl.value.trim();
+    if(!r)bad(ext,t('Not a valid port'));
+    const ir=ip2?portRange(ip2):null;
+    if(ip2&&(!ir||ir[0]!==ir[1]))bad(intl,t('Not a valid port'));
+    else if(ip2&&r&&r[0]!==r[1])bad(intl,t('A port range cannot be sent to a different internal port'));
+    if(!isIP(a))bad(ip_,t('Not a valid address'));
+    else if(!inNet(a,lc.net,lc.p))bad(ip_,t('Outside the local network {net}',{net:n2ip(lc.net)+'/'+lc.p}));
+    else if(a===lc.ip)bad(ip_,t('That is the router\'s own address'));
+    s.set('name',name.value.trim()).set('proto',proto.value).set('src_dport',ext.value.trim()).set('dest_ip',a).set('dest_port',ip2);
+    return{firewall:x.toString()};
+  });
+}
+function ruleDialog(idx){
+  const sec=idx>=0?doc('firewall').all('rule')[idx]:null;
+  const name=h('input',{value:sec?.get('name')||'',spellcheck:false});
+  const proto=h('select',{},PROTOS.map(([v,l])=>h('option',{value:v,selected:v===(sec?.get('proto')||'tcp')},l)));
+  const port=h('input',{value:sec?.get('dest_port')||'',inputmode:'numeric',class:'mono'});
+  dialog(t('Open a port'),f=>f.append(field(t('Name'),name),h('div',{class:'cols'},field(t('Protocol'),proto),field(t('Port'),port,t('Number or range, e.g. 8080 or 6000-6100')))),bad=>{
+    const x=doc('firewall'),s=idx>=0?x.all('rule')[idx]:x.add('rule');
+    if(!portRange(port.value))bad(port,t('Not a valid port'));
+    s.set('name',name.value.trim()).set('proto',proto.value).set('dest_port',port.value.trim());
+    if(idx<0)s.set('src','wan').set('target','ACCEPT');
+    return{firewall:x.toString()};
+  });
+}
+function firewall(el){
+  const x=doc('firewall');
+  const on=s=>!['0','off','false','no','disabled'].includes(s.get('enabled')||'1');
+  const toggle=(kind,i)=>{const y=doc('firewall'),s=y.all(kind)[i];s.set('enabled',on(s)?'0':null);saveFiles({firewall:y.toString()}).then(c=>{if(c)apply();renderPage()},e=>toast(e.message,true))};
+  const del=(kind,i,label)=>{if(!confirm(t('Remove {name}?',{name:label})))return;const y=doc('firewall');y.remove(y.all(kind)[i]);saveFiles({firewall:y.toString()}).then(c=>{if(c)apply();renderPage()},e=>toast(e.message,true))};
+  const fw=x.all('redirect'),rules=x.all('rule');
+  const swCell=(kind,i,s)=>{const c=h('input',{type:'checkbox',role:'switch',checked:on(s),'aria-label':t('Enabled'),onchange:()=>toggle(kind,i)});return h('label',{class:'switch'},c)};
+  el.append(head(t('Firewall')),
+    h('section',{class:'card'},h('div',{class:'cardhead'},h('h3',{},t('Port forwarding')),h('button',{class:'primary',onclick:()=>forwardDialog(-1)},'+ '+t('Add port forward'))),
+      h('p',{class:'dim',style:'margin-top:-.5rem'},t('Make a service on a device reachable from the internet.')),
+      fw.length?h('div',{class:'tablewrap'},h('table',{class:'cards'},h('thead',{},h('tr',{},h('th',{},t('Enabled')),h('th',{},t('Name')),h('th',{},t('Protocol')),h('th',{},t('External port')),h('th',{},t('Device')),h('th',{},t('Internal port')),h('th',{}))),
+        h('tbody',{},fw.map((s,i)=>h('tr',{},h('td',{},swCell('redirect',i,s)),h('td',{},s.get('name')||'–'),h('td',{},protoName(s.get('proto'))),h('td',{class:'mono'},s.get('src_dport')),
+          h('td',{},nameOf(s.get('dest_ip'))||'',h('span',{class:'sub mono'},s.get('dest_ip'))),h('td',{class:'mono'},s.get('dest_port')||s.get('src_dport')),
+          h('td',{class:'act'},h('button',{class:'link',onclick:()=>forwardDialog(i)},t('Edit')),h('button',{class:'link danger',onclick:()=>del('redirect',i,s.get('name')||s.get('src_dport'))},t('Remove'))))))))
+      :h('p',{class:'empty'},t('No port is forwarded. Nothing on your network can be reached from the internet.'))),
+    h('section',{class:'card'},h('div',{class:'cardhead'},h('h3',{},t('Open ports on the router')),h('button',{onclick:()=>ruleDialog(-1)},'+ '+t('Open a port'))),
+      h('p',{class:'dim',style:'margin-top:-.5rem'},t('For services running on the router itself. Rarely needed.')),
+      rules.length?h('div',{class:'tablewrap'},h('table',{class:'cards'},h('thead',{},h('tr',{},h('th',{},t('Enabled')),h('th',{},t('Name')),h('th',{},t('Protocol')),h('th',{},t('Port')),h('th',{}))),
+        h('tbody',{},rules.map((s,i)=>h('tr',{},h('td',{},swCell('rule',i,s)),h('td',{},s.get('name')||'–'),h('td',{},protoName(s.get('proto'))),h('td',{class:'mono'},s.get('dest_port')),
+          h('td',{class:'act'},h('button',{class:'link',onclick:()=>ruleDialog(i)},t('Edit')),h('button',{class:'link danger',onclick:()=>del('rule',i,s.get('name')||s.get('dest_port'))},t('Remove'))))))))
+      :h('p',{class:'empty'},t('No port is open.'))));
+  const opts=h('section',{class:'card'},h('h3',{},t('Options')));el.append(opts);
+  formPage(opts,f=>{
+    const d=doc('firewall').first('defaults');
+    const [pL,ping]=sw(t('Answer ping from the internet'),t('Useful for monitoring the line; off makes the router less visible.'),(d?.get('wan_ping')||'0')==='1');
+    const [oL,off]=sw(t('Fast path for established connections'),t('Moves data of running connections faster through the router. Leave it on.'),(d?.get('flow_offloading')||'1')!=='0');
+    f.append(pL,oL);
+    pageApi.save=()=>{const y=doc('firewall');y.ensure('defaults').set('wan_ping',ping.checked?'1':'0').set('flow_offloading',off.checked?'1':'0');return{firewall:y.toString()}};
+  },bad=>pageApi.save(bad));
+}
+
+// ------------------------------------------------------------ DNS & blocking
+const blockDomain=l=>{const w=l.replace(/#.*/,'').trim().split(/\s+/);const d=(w.length>1?w[1]:w[0]||'').toLowerCase();return d&&d!=='localhost'&&isDomain(d)?d:null};
+function dns(el){
+  el.append(head(t('DNS & blocking')));
+  const opts=h('section',{class:'card'});el.append(opts);
+  formPage(opts,f=>{
+    const d=doc('dhcp').first('dnsmasq');
+    const [rL,reb]=sw(t('Protect against DNS rebinding'),t('Drops public answers that point into your home network, so websites cannot reach your devices through it.'),(d?.get('rebind_protection')||'1')!=='0');
+    const cache=h('input',{type:'number',min:0,max:262144,value:d?.get('cachesize')||4096});
+    f.append(rL,h('div',{class:'cols'},field(t('Cache size (entries)'),cache)));
+    pageApi.save=bad=>{const y=doc('dhcp');const v=+cache.value;if(!(v>=0&&v<=262144&&Number.isInteger(v)))bad(cache,t('Required'));y.ensure('dnsmasq').set('rebind_protection',reb.checked?'1':'0').set('cachesize',String(v));return{dhcp:y.toString()}};
+  },bad=>pageApi.save(bad));
+  // The blocklist is saved on its own: it can be large.
+  const lines=conf.blocklist.split('\n');
+  const domains=lines.map(blockDomain).filter(Boolean);
+  const add=h('input',{placeholder:t('e.g. ads.example.com'),spellcheck:false,autocomplete:'off','aria-label':t('Blocked domains')});
+  const err=h('small',{class:'err'});
+  const filter=h('input',{type:'search',class:'search',placeholder:t('Search'),'aria-label':t('Search'),oninput:()=>draw()});
+  const body=h('div');
+  const save=async text=>{try{if(await saveFiles({blocklist:text}))apply();renderPage()}catch(e){toast(e.message,true)}};
+  const text=h('textarea',{rows:14,spellcheck:false,value:conf.blocklist,'aria-label':t('Blocked domains')});
+  const textBox=h('div',{hidden:true,class:'form',style:'max-width:none'},text,h('div',{class:'bar'},h('button',{class:'primary',onclick:()=>save(text.value.endsWith('\n')||!text.value?text.value:text.value+'\n')},t('Save and apply'))));
+  function draw(){
+    const q=filter.value.trim().toLowerCase(),m=domains.filter(d=>d.includes(q)),shown=m.slice(0,200);
+    fill(body,shown.length?h('table',{},h('tbody',{},shown.map(d=>h('tr',{},h('td',{class:'mono'},d),h('td',{class:'act'},h('button',{class:'link danger',onclick:()=>save(lines.filter(l=>blockDomain(l)!==d).join('\n'))},t('Remove'))))))):h('p',{class:'empty'},t('Nothing is blocked.')),
+      m.length>shown.length?h('p',{class:'dim small'},t('Showing {a} of {b}',{a:shown.length,b:m.length})):null);
+  }
+  draw();
+  el.append(h('section',{class:'card'},h('div',{class:'cardhead'},h('h3',{},t('Blocked domains')),h('span',{class:'badge'},t('{n} blocked',{n:domains.length}))),
+    h('p',{class:'dim',style:'margin-top:-.5rem'},t('Devices cannot reach these domains, or their subdomains.')),
+    h('form',{class:'bar',style:'margin:.75rem 0',onsubmit:e=>{e.preventDefault();const v=add.value.trim().toLowerCase().replace(/^https?:\/\//,'').replace(/\/.*$/,'');err.textContent='';
+      if(!isDomain(v))return err.textContent=t('Not a valid domain');if(domains.includes(v))return err.textContent=t('Already blocked');
+      save((conf.blocklist&&!conf.blocklist.endsWith('\n')?conf.blocklist+'\n':conf.blocklist)+v+'\n')}},h('div',{style:'flex:1;min-width:12rem;display:grid;gap:.2rem'},add,err),h('button',{class:'primary'},t('Block'))),
+    h('div',{class:'bar',style:'margin-bottom:.5rem'},filter,h('span',{style:'flex:1'}),h('button',{class:'link',onclick:()=>{textBox.hidden=!textBox.hidden;body.hidden=!textBox.hidden;filter.hidden=!textBox.hidden}},t('Edit as text'))),
+    body,textBox,h('p',{class:'hint'},t('One domain per line, or paste a hosts file.'))));
+}
+
+// ------------------------------------------------------------ system
+function system(el){
+  el.append(head(t('System')));
+  const gen=h('section',{class:'card'},h('h3',{},t('Router')));el.append(gen);
+  formPage(gen,f=>{
+    const x=doc('system'),s=x.first('system'),n=x.named('timeserver','ntp'),dm=doc('dhcp').first('dnsmasq')?.get('domain')||'lan';
+    const name=h('input',{value:s?.get('hostname')||'arcgate',spellcheck:false});
+    const hint=h('small',{});
+    const [nL,ntp]=sw(t('Set the clock from the internet'),null,(n?.get('enabled')||'1')!=='0');
+    const servers=h('input',{value:(n?n.list('server'):[]).join(' '),class:'mono',spellcheck:false});
+    const srvF=field(t('Time servers'),servers,t('Separated by spaces or commas.'));
+    const upd=()=>{hint.textContent=t('Also reachable as {url}',{url:'http://'+(name.value.trim().toLowerCase()||'arcgate')+'.'+dm+'/'});srvF.hidden=!ntp.checked};
+    name.addEventListener('input',upd);ntp.addEventListener('change',upd);
+    const nf=field(t('Router name'),name);nf.insertBefore(hint,nf.lastChild);
+    f.append(nf,nL,srvF);upd();
+    pageApi.save=bad=>{
+      const y=doc('system'),v=name.value.trim().toLowerCase();
+      if(!LABEL.test(v))bad(name,t('Letters, digits and hyphens only'));
+      const l=servers.value.split(/[\s,]+/).filter(Boolean);if(l.some(d=>!isDomain(d)))bad(servers,t('Not a valid domain'));
+      y.ensure('system').set('hostname',v);y.ensure('timeserver','ntp').set('enabled',ntp.checked?'1':'0').set('server',l);
+      return{system:y.toString()};
+    };
+  },bad=>pageApi.save(bad));
+
+  const langSel=h('select',{'aria-label':t('Language'),onchange:()=>{LANG=langSel.value;localStorage.setItem('lang',LANG);go()}},Object.entries(LANGS).map(([v,l])=>h('option',{value:v,selected:v===LANG},v?l:t(l))));
+  const npw=h('input',{type:'password',autocomplete:'new-password',minLength:8}),npw2=h('input',{type:'password',autocomplete:'new-password'});
+  const pwForm=h('form',{class:'form',novalidate:true,onsubmit:async e=>{e.preventDefault();
+    for(const x of pwForm.querySelectorAll('small.err'))x.textContent='';
+    const er=(i,m)=>{i.closest('.field').querySelector('small.err').textContent=m;i.focus()};
+    if(npw.value.length<8)return er(npw,t('At least 8 characters'));if(npw.value!==npw2.value)return er(npw2,t('The passwords do not match'));
+    try{await api('POST','password',npw.value);npw.value=npw2.value='';toast(t('Password changed.'))}catch(x){toast(x.message,true)}}},
+    h('div',{class:'cols'},field(t('New password'),npw,t('At least 8 characters')),field(t('Repeat password'),npw2)),h('div',{},h('button',{},t('Change password'))));
+  const logBox=h('div',{class:'log',role:'log'},'…');
+  const loadLog=async()=>{try{const txt=await api('GET','log');const ls=txt.split('\n').filter(Boolean);
+    fill(logBox,...(ls.length?ls.reverse().map(l=>{const lv=+l[0];return h('div',{class:'l'+lv},lv<=3?'['+t('Error')+'] ':lv===4?'['+t('Warning')+'] ':'',l.slice(2))}):[t('No messages.')]))}catch(e){logBox.textContent=e.message}};
+  // Raw files, for what the forms do not cover.
+  const files=[...FILES,'blocklist'];let cur='network';
+  const raw=h('textarea',{rows:18,spellcheck:false,'aria-label':t('Advanced: edit configuration files')});
+  const tabs=h('div',{class:'seg',role:'radiogroup',style:'margin-bottom:.6rem'});
+  const pick=f=>{cur=f;raw.value=f==='blocklist'?conf.blocklist:conf.text[f];fill(tabs,...files.map(n=>h('label',{},h('input',{type:'radio',name:'rawfile',checked:n===cur,onchange:()=>pick(n)}),n)))};
+  pick(cur);
+  el.append(h('div',{class:'grid',style:'margin-top:1rem'},
+    card(t('Language'),langSel),
+    card(t('Session'),h('div',{class:'bar'},h('button',{onclick:async()=>{try{await api('POST','logout')}catch{}showLogin()}},t('Log out everywhere')),
+      h('button',{class:'danger',onclick:async()=>{if(!confirm(t('Reboot the router? The network will be down for about half a minute.')))return;try{await api('POST','reboot');state.rebooting=true;renderApply();setTimeout(()=>{state.offline=true;poll()},3000)}catch(e){toast(e.message,true)}}},t('Reboot router'))))),
+    h('section',{class:'card',style:'margin-top:1rem'},h('h3',{},t('Change password')),pwForm),
+    h('section',{class:'card'},h('div',{class:'cardhead'},h('h3',{},t('Messages')),h('button',{class:'link',onclick:loadLog},t('Refresh'))),h('p',{class:'dim',style:'margin-top:-.5rem'},t('What the router\'s services reported recently.')),logBox),
+    h('section',{class:'card'},h('details',{},h('summary',{style:'font-size:1rem;color:var(--fg);font-weight:600'},t('Advanced: edit configuration files')),
+      h('p',{class:'hint'},t('UCI syntax, as in OpenWrt. Checked before it is saved.')),tabs,raw,
+      h('div',{class:'bar',style:'margin-top:.6rem'},h('button',{class:'primary',onclick:async()=>{try{if(await saveFiles({[cur]:raw.value}))apply();else toast(t('Saved.'))}catch(e){toast(e.message,true)}}},t('Save and apply'))))));
+  loadLog();
+}
+
+// ------------------------------------------------------------ login
+async function showLogin(){
+  clearTimeout(pollTimer);state.dirty=false;
+  let s={setup:false};try{s=JSON.parse(await(await fetch('/api/session',{cache:'no-store'})).text())}catch{}
+  if(s.auth)return start();
+  const pw=h('input',{type:'password',minLength:8,required:true,autocomplete:s.setup?'new-password':'current-password'});
+  const pw2=h('input',{type:'password',autocomplete:'new-password'});
+  const err=h('p',{class:'err',style:'color:var(--bad);min-height:1.4em;margin:.25rem 0 0','aria-live':'assertive'});
+  const btn=h('button',{class:'primary',style:'width:100%;justify-content:center;padding:.6rem'},s.setup?t('Set password'):t('Log in'));
+  const form=h('form',{class:'form',novalidate:true,onsubmit:async e=>{e.preventDefault();err.textContent='';
+    if(s.setup&&pw.value.length<8)return err.textContent=t('At least 8 characters');
+    if(s.setup&&pw.value!==pw2.value)return err.textContent=t('The passwords do not match');
+    btn.disabled=true;
+    try{await api('POST',s.setup?'setup':'login',pw.value);start()}
+    catch(x){err.textContent=x.code===401?t('Wrong password'):x.message;pw.select()}
+    finally{btn.disabled=false}}},
+    field(s.setup?t('New password'):t('Password'),pw,s.setup?t('At least 8 characters'):null),s.setup?field(t('Repeat password'),pw2):null,err,btn);
+  fill($('#app'),h('div',{class:'login'},h('div',{class:'card'},h('div',{class:'logo','aria-hidden':'true'},'A'),
+    h('h2',{},s.setup?t('Welcome to ArcGate'):(document.title.split(' · ')[0]||'ArcGate')),h('p',{class:'dim',style:'margin-bottom:1.25rem'},s.setup?t('Choose a password to protect this router. You will need it to change settings.'):t('Log in to manage this router.')),form)));
+  pw.focus();
 }
 async function start(){
-  const s=JSON.parse(await(await fetch('/api/session')).text());setup=s.setup;
-  if(s.auth)return tab('status');
-  tab('login');
-  $('pwl').textContent=setup?'Choose a password for this router (at least 8 characters)':'Password';
-  $('pwb').textContent=setup?'Set password':'Log in';$('pw').autocomplete=setup?'new-password':'current-password';$('pw').focus();
+  try{await loadConfig()}catch(e){if(e.code===401)return;toast(e.message,true)}
+  page=(location.hash.slice(1)||'overview');if(!PAGES.some(p=>p[0]===page))page='overview';
+  shell();renderPage();
+  poll();
 }
-for(const f of FILES){const b=document.createElement('button');b.textContent=f;b.onclick=run(()=>open_(f));$('files').append(b)}
-for(const b of $('nav').children)b.onclick=()=>tab(b.dataset.tab);
-$('login').firstElementChild.onsubmit=run(async()=>{await api('POST',setup?'setup':'login',$('pw').value);$('pw').value='';tab('status')});
-$('save').onclick=run(save);
-$('apply').onclick=run(async()=>{await save();await api('POST','apply');say('Applied. If you changed the LAN address, open the router at its new address.')});
-$('chpw').onsubmit=run(async()=>{await api('POST','password',$('npw').value);$('npw').value='';say('Password changed.')});
-$('logout').onclick=run(async()=>{await api('POST','logout');start()});
-$('reboot').onclick=run(async()=>{if(confirm('Reboot the router? The network will be down for a few seconds.')){await api('POST','reboot');say('Rebooting. Reload this page in a few seconds.')}});
-run(start)();
+showLogin();
 </script>

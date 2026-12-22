@@ -3,6 +3,7 @@
 LAN client, each in its own network namespace, and use it as a router.
 
 Needs root, qemu-system-x86, ovmf, iproute2, dnsmasq, udhcpc, dig, curl.
+Usage: vm.py [image] [-v]   (default image: build/arcgate.img)
 """
 import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 
@@ -10,6 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = tempfile.mkdtemp(prefix="arcgate-vm-")
 SERVER = "198.51.100.1"   # "the internet", behind the ISP
 ISP = "203.0.113.1"
+IMAGE = next((a for a in sys.argv[1:] if not a.startswith("-")), f"{ROOT}/build/arcgate.img")
 procs, failed = [], []
 
 
@@ -98,7 +100,7 @@ def lease():
 
 def main():
     img = f"{TMP}/disk.img"
-    shutil.copy(f"{ROOT}/build/arcgate.img", img)
+    shutil.copy(IMAGE, img)
     shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", f"{TMP}/vars.fd")
     for ns in ("arc-isp", "arc-lan"):
         sh(f"ip netns del {ns}", check=False)
@@ -150,6 +152,8 @@ http.server.ThreadingHTTPServer(('', 8080), H).serve_forever()
     spawn(["python3", "-c", server], "arc-lan")
 
     check("boots to a prompt under UEFI", con.until("arcgate> ", 120), f"{time.time() - t0:.1f}s including firmware")
+    if "serial" in os.path.basename(IMAGE):
+        check("serial image shows the whole boot on the port", "Linux version" in con.log and "arcgate[init]: arcgate" in con.log)
 
     l = lease()
     check("LAN client gets a lease", l["router"] == l["dns"] == "192.168.1.1" and l["domain"] == "lan", l["ip"])
@@ -170,7 +174,31 @@ http.server.ThreadingHTTPServer(('', 8080), H).serve_forever()
     time.sleep(2)
     conns = con.run("connections")
     check("established flows use the fast path", "[OFFLOAD]" in conns)
+    n = len(con.log)
+    con.s.sendall(b"monitor\n")
+    con.until("q quit", 10, n)
+    time.sleep(2.5)  # a few refreshes, so traffic rates are measured
+    con.until("never", 0.3)
+    screen = con.log[n:]
+    check("monitor shows uplink and live traffic", f"wan eth1 {wan[1]}/24" in screen and re.search(r"eth1 +wan +up .*[kMG]b/s", screen), )
+    con.s.sendall(b"i")
+    con.until("SERVICE", 5, n)
+    con.until("never", 0.5)
+    screen = con.log[n:]
+    check("monitor lists every service as running", all(re.search(rf"{s} +\d+ ", screen) for s in ("netd", "dhcpd", "dnsd", "httpd", "timed")))
+    m = len(con.log)
+    con.s.sendall(b"c")
+    check("monitor shows connections", con.until("[OFFLOAD]", 5, m))
+    m = len(con.log)
+    con.s.sendall(b"q")
+    check("monitor quits back to the prompt", con.until("\narcgate> ", 5, m))
     slow.kill()
+    n = len(con.log)
+    con.s.sendall(b"follow\n")
+    con.until("press any key", 5, n)
+    con.s.sendall(b"x")
+    check("follow streams the log until a key is pressed", con.until("\narcgate> ", 5, n) and "arcgate[" in con.log[n:])
+    check("dmesg shows the kernel log", "Linux version" in con.run("dmesg"))
 
     def closed(port, proto="tcp"):
         code = f"import socket;s=socket.socket();s.settimeout(1);print(s.connect_ex(('{wan[1]}',{port})))"
@@ -193,14 +221,30 @@ http.server.ThreadingHTTPServer(('', 8080), H).serve_forever()
     fw = api("GET", "/api/config/firewall")[1]
     fw += f"\nconfig redirect\n\toption proto tcp\n\toption src_dport 8443\n\toption dest_ip {l['ip']}\n\toption dest_port 8080\n"
     check("save a port forward", api("PUT", "/api/config/firewall", fw)[0] == 200)
+    check("saved but not applied is reported", json.loads(api("GET", "/api/status")[1])["pending"])
+    dhcp = api("GET", "/api/config/dhcp")[1]
+    bad = dhcp + "\nconfig host\n\toption name x\n\toption ip 10.9.9.9\n"
+    bundle = lambda files: "".join(f"{n} {len(t.encode())}\n{t}" for n, t in files)
+    check("multi-file save is validated as a whole", api("POST", "/api/config", bundle([("system", "config system\n\toption hostname changed\n"), ("dhcp", bad)]))[0] == 400
+          and "changed" not in api("GET", "/api/config/system")[1])
     check("save a blocklist", api("PUT", "/api/config/blocklist", "0.0.0.0 www.example.test\n")[0] == 200)
     t = time.time()
     api("POST", "/api/apply")
     fwd = wait(lambda: get(f"http://{wan[1]}:8443/ip", "arc-isp") == ISP, 20)
     check("port forward works after apply", fwd, f"{time.time() - t:.1f}s")
     check("login survives an apply", wait(lambda: api("GET", "/api/status")[0] == 200, 5))
+    check("applied configuration is no longer pending", not json.loads(api("GET", "/api/status")[1])["pending"])
+    check("web interface shows recent messages", "arcgate[" in api("GET", "/api/log")[1])
     check("blocklist works", wait(lambda: dig("a.www.example.test") == "0.0.0.0", 5))
 
+    if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode == 0:
+        out = sh(["node", f"{ROOT}/tests/ui.js", "http://192.168.1.1/", "hunter2hunter2", "testpc"], "arc-lan", check=False, timeout=120)
+        for line in out.splitlines():
+            if line[:5] in ("ok   ", "FAIL "):
+                check(line[5:], line.startswith("ok"))
+        check("port forward made in the web interface works", wait(lambda: get(f"http://{wan[1]}:8444/ip", "arc-isp") == ISP, 20))
+    else:
+        print("skip web interface checks: Playwright for Node is not installed")
     n = len(con.log)
     con.s.sendall(b"set system.@system[0].hostname=rebooted\n")
     con.until("saved", 5, n)
