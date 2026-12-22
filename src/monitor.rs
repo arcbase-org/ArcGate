@@ -831,6 +831,14 @@ fn print_record(out: &mut impl Write, r: &Record) -> io::Result<()> {
     writeln!(out, "{on}{}{off}", r.text())
 }
 
+/// The last `n` messages from ArcGate, and the kernel's warnings and errors,
+/// one per line, oldest first: `level message`.
+pub fn recent(n: usize) -> String {
+    let all = Kmsg::open().map(|k| k.drain()).unwrap_or_default();
+    let shown: Vec<_> = all.iter().filter(|r| r.ours() || r.level() <= 4).collect();
+    shown[shown.len().saturating_sub(n)..].iter().map(|r| format!("{} {}\n", r.level(), r.text())).collect()
+}
+
 /// The whole kernel log, kernel and services alike.
 pub fn dmesg() -> io::Result<()> {
     let mut out = io::stdout().lock();

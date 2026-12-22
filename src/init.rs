@@ -119,6 +119,8 @@ fn wait_for_network() {
 
 fn start_all(services: &mut [Service], skip_console: bool) {
     let _ = fs::remove_file(format!("{}/net.ready", sys::RUN));
+    // What the services are about to load: anything saved later is not active yet.
+    let _ = fs::write(format!("{}/applied", sys::RUN), config::fingerprint().to_string());
     for s in services.iter_mut().filter(|s| !(skip_console && s.is_console())) {
         s.backoff = Duration::from_millis(100);
         s.start();
