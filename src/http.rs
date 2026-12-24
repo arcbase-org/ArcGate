@@ -2,7 +2,7 @@
 
 use crate::config::{self, fmt_mac, Config};
 use crate::wan::WanState;
-use crate::{dhcpd, monitor, sys};
+use crate::{dhcpd, monitor, sys, wlan};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -161,6 +161,44 @@ fn parse_bundle(body: &str) -> Result<Vec<(&str, &str)>, String> {
     Ok(out)
 }
 
+/// `"guest":...,"wifi":...` for the status page.
+fn guest_and_wifi(c: &Config, now: u64) -> String {
+    let guest = c.guest.as_ref().map_or("null".into(), |g| {
+        let l: Vec<_> = dhcpd::active_guests()
+            .iter()
+            .map(|l| {
+                format!(
+                    "{{\"ip\":\"{}\",\"mac\":\"{}\",\"name\":{},\"left\":{}}}",
+                    l.ip,
+                    fmt_mac(&l.mac),
+                    json_str(&l.name),
+                    l.expires - now
+                )
+            })
+            .collect();
+        format!("{{\"ip\":\"{}/{}\",\"leases\":[{}]}}", g.ip, g.prefix, l.join(","))
+    });
+    let phys: Vec<_> = wlan::phys().iter().map(|(p, d)| format!("{{\"phy\":{},\"driver\":{}}}", json_str(p), json_str(d))).collect();
+    let radios: Vec<_> = wlan::states(c)
+        .iter()
+        .map(|r| {
+            let st: Vec<_> = r
+                .stations
+                .iter()
+                .map(|s| format!("{{\"mac\":{},\"signal\":{},\"ssid\":{}}}", json_str(&s.mac), s.signal, json_str(&s.ssid)))
+                .collect();
+            let (n, p, s) = (json_str(&r.name), json_str(&r.phy), json_str(&r.state));
+            format!("{{\"name\":{n},\"phy\":{p},\"state\":{s},\"channel\":{},\"stations\":[{}]}}", r.channel, st.join(","))
+        })
+        .collect();
+    format!(
+        "\"guest\":{guest},\"wifi\":{{\"supported\":{},\"phys\":[{}],\"radios\":[{}]}}",
+        wlan::supported(),
+        phys.join(","),
+        radios.join(",")
+    )
+}
+
 /// The saved configuration differs from the one the services were started with.
 fn pending() -> bool {
     sys::read_trim(format!("{}/applied", sys::RUN)).is_some_and(|a| a != config::fingerprint().to_string())
@@ -182,6 +220,8 @@ pub fn status_json() -> String {
             let p = |f: &str| format!("/sys/class/net/{n}/{f}");
             let role = if *n == c.wan_dev || *n == c.nic_of(&c.wan_dev) {
                 "wan"
+            } else if c.guest.as_ref().is_some_and(|g| g.ports.contains(n)) {
+                "guest"
             } else if fs::exists(p("master")).unwrap_or(false) {
                 "lan"
             } else {
@@ -210,7 +250,7 @@ pub fn status_json() -> String {
         "{{\"version\":\"{}\",\"kernel\":{},\"hostname\":{},\"uptime\":{now},\"load\":{},\"mem_total_kb\":{},\"mem_free_kb\":{},\
          \"conntrack\":{},\"conntrack_max\":{},\"lan_ip\":\"{}/{}\",\"wan\":{{\"ip\":{},\"prefix\":{},\"gateway\":{},\"dns\":[{}]}},\
          \"dns_hits\":{},\"dns_misses\":{},\"interfaces\":[{}],\"leases\":[{}],\"pending\":{},\
-         \"wan_proto\":\"{}\",\"wan_dev\":{},\"uplink\":{}}}",
+         \"wan_proto\":\"{}\",\"wan_dev\":{},\"uplink\":{},{}}}",
         env!("CARGO_PKG_VERSION"),
         json_str(&sys::read_trim("/proc/sys/kernel/osrelease").unwrap_or_default()),
         json_str(&c.hostname),
@@ -239,6 +279,7 @@ pub fn status_json() -> String {
         json_str(&c.wan_dev),
         // What the PPPoE client is doing: searching, connecting, auth-failed, up.
         json_str(sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default().split(' ').nth(1).unwrap_or("")),
+        guest_and_wifi(&c, now),
     )
 }
 

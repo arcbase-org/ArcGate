@@ -9,6 +9,8 @@ use std::net::{Ipv4Addr, UdpSocket};
 
 const RUN_FILE: &str = "/run/arcgate/leases";
 const SAVE_FILE: &str = "/data/leases";
+const GUEST_RUN_FILE: &str = "/run/arcgate/leases-guest";
+const GUEST_SAVE_FILE: &str = "/data/leases-guest";
 const MAX_LEASES: usize = 65_536;
 
 #[derive(Clone, Debug)]
@@ -25,6 +27,8 @@ pub struct Server {
     c: Config,
     pool: Pool,
     pub leases: Vec<Lease>,
+    /// Where the lease table lives: in RAM and on disk.
+    files: (&'static str, &'static str),
 }
 
 /// Parse `<seconds> <mac> <ip> [name]` lines, adding `base` to the seconds.
@@ -43,15 +47,24 @@ pub fn read_leases(path: &str, base: u64) -> Vec<Lease> {
 
 /// Active leases, for other services to display and resolve.
 pub fn active() -> Vec<Lease> {
+    active_in(RUN_FILE)
+}
+
+/// The same for the guest network. Kept apart: guests get no local names.
+pub fn active_guests() -> Vec<Lease> {
+    active_in(GUEST_RUN_FILE)
+}
+
+fn active_in(file: &str) -> Vec<Lease> {
     let now = sys::uptime();
-    let mut l = read_leases(RUN_FILE, 0);
+    let mut l = read_leases(file, 0);
     l.retain(|l| l.expires > now && l.mac != [0; 6]);
     l
 }
 
 impl Server {
     pub fn new(c: Config, pool: Pool) -> Self {
-        Server { c, pool, leases: Vec::new() }
+        Server { c, pool, leases: Vec::new(), files: (RUN_FILE, SAVE_FILE) }
     }
 
     fn in_pool(&self, ip: Ipv4Addr) -> bool {
@@ -184,10 +197,10 @@ impl Server {
         let dump = |base: u64| {
             self.leases.iter().map(|l| format!("{} {} {} {}\n", l.expires - base, fmt_mac(&l.mac), l.ip, l.name)).collect::<String>()
         };
-        sys::write_atomic(RUN_FILE, dump(0).as_bytes(), 0o644, false)?;
+        sys::write_atomic(self.files.0, dump(0).as_bytes(), 0o644, false)?;
         if durable {
             // Remaining time, not absolute: many routers boot without a clock.
-            sys::write_atomic(SAVE_FILE, dump(now).as_bytes(), 0o600, false)?;
+            sys::write_atomic(self.files.1, dump(now).as_bytes(), 0o600, false)?;
         }
         Ok(())
     }
@@ -195,19 +208,37 @@ impl Server {
 
 pub fn run() -> io::Result<()> {
     let c = Config::load_or_default("dhcpd");
-    let Some(pool) = c.dhcp else {
+    if c.guest.is_none() {
+        let _ = fs::remove_file(GUEST_RUN_FILE);
+    }
+    let guest = c.guest_view();
+    let guest = guest.and_then(|g| Some((g.dhcp?, g)));
+    if let Some((pool, g)) = guest {
+        // One process for both: if either fails, the supervisor restarts them.
+        std::thread::spawn(move || {
+            let e = serve(g, pool, sys::GUEST_BRIDGE, (GUEST_RUN_FILE, GUEST_SAVE_FILE)).err();
+            sys::log("dhcpd", sys::ERR, &format!("guest network: {e:?}"));
+            std::process::exit(1);
+        });
+    }
+    match c.dhcp {
+        Some(pool) => serve(c, pool, sys::BRIDGE, (RUN_FILE, SAVE_FILE)),
         // Disabled: park instead of exiting, so the supervisor stays quiet.
-        loop {
+        None => loop {
             std::thread::park();
-        }
-    };
-    let sock = UdpSocket::from(sys::listen4(libc::SOCK_DGRAM, Ipv4Addr::UNSPECIFIED, 67, Some(sys::BRIDGE))?);
+        },
+    }
+}
+
+fn serve(c: Config, pool: Pool, bridge: &str, files: (&'static str, &'static str)) -> io::Result<()> {
+    let sock = UdpSocket::from(sys::listen4(libc::SOCK_DGRAM, Ipv4Addr::UNSPECIFIED, 67, Some(bridge))?);
     sock.set_broadcast(true)?;
 
     let now = sys::uptime();
     let mut s = Server::new(c, pool);
+    s.files = files;
     // After a service restart the table in RAM is exact; after a boot use the saved one.
-    s.leases = if fs::exists(RUN_FILE)? { read_leases(RUN_FILE, 0) } else { read_leases(SAVE_FILE, now) };
+    s.leases = if fs::exists(files.0)? { read_leases(files.0, 0) } else { read_leases(files.1, now) };
     s.leases = std::mem::take(&mut s.leases).into_iter().filter(|l| s.in_pool(l.ip) || s.c.hosts.iter().any(|h| h.ip == l.ip)).collect();
     s.store(now, false)?;
 

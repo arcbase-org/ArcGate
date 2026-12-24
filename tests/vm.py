@@ -98,13 +98,13 @@ def lease():
     return json.load(open(f"{TMP}/lease"))
 
 
-# Asks for 192.168.1.1 inside VLAN 10 and prints the VLAN of the answer. Raw
+# Asks for the router's address inside a VLAN and prints the VLAN of the answer. Raw
 # frames, because the host's kernel may not have VLAN interfaces.
 ARP_IN_VLAN = """
 import socket, struct, time
 s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)); s.bind(("arc1", 0)); s.settimeout(1); s.setsockopt(263, 8, 1)
 me = bytes.fromhex("02bb00000010"); ip = socket.inet_aton
-s.send(b"\\xff" * 6 + me + struct.pack("!HHH", 0x8100, 10, 0x0806) + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + me + ip("192.168.1.99") + bytes(6) + ip("192.168.1.1"))
+s.send(b"\\xff" * 6 + me + struct.pack("!HHH", 0x8100, VID, 0x0806) + struct.pack("!HHBBH", 1, 0x0800, 6, 4, 1) + me + ip("192.168.NET.99") + bytes(6) + ip("192.168.NET.1"))
 end = time.time() + 1
 while time.time() < end:
     f, anc, _, a = s.recvmsg(2048, socket.CMSG_SPACE(32))
@@ -183,8 +183,17 @@ def pppoe(get, con):
     lan10 = original.replace("config interface 'wan'", "\tlist ports 'eth0'\n\tlist ports 'eth0.10'\n\nconfig interface 'wan'")
     check("a tagged LAN port is accepted", api("PUT", "/api/config/network", lan10)[0] == 200)
     api("POST", "/api/apply")
-    check("the LAN answers on the tagged port", wait(lambda: sh(["python3", "-I", "-c", ARP_IN_VLAN], "arc-lan", check=False) == "10", 20))
+    check("the LAN answers on the tagged port", wait(lambda: sh(["python3", "-I", "-c", ARP_IN_VLAN.replace("VID", "10").replace("NET", "1")], "arc-lan", check=False) == "10", 20))
     check("the untagged LAN keeps working", wait(lambda: dig("testpc.lan") != "", 10))
+
+    # The guest network on VLAN 20 of the same cable.
+    guest = original + "\nconfig interface 'guest'\n\toption ipaddr '192.168.50.1'\n\toption netmask '255.255.255.0'\n\tlist ports 'eth0.20'\n"
+    check("a guest network on a VLAN is accepted", api("PUT", "/api/config/network", guest)[0] == 200)
+    api("POST", "/api/apply")
+    arp = lambda vid, net: sh(["python3", "-I", "-c", ARP_IN_VLAN.replace("VID", vid).replace("NET", net)], "arc-lan", check=False)
+    check("the guest network answers on its VLAN", wait(lambda: arp("20", "50") == "20", 20))
+    check("the LAN address does not answer there", arp("20", "1") == "")
+    check("status reports the guest network", wait(lambda: status()["guest"]["ip"] == "192.168.50.1/24", 10))
     api("PUT", "/api/config/network", original)
     api("POST", "/api/apply")
     check("untagged LAN again", wait(lambda: not status()["pending"] and status()["wan"]["ip"], 30))

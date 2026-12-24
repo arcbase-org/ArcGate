@@ -1,6 +1,6 @@
 //! WAN DHCP client state machine (RFC 2131) and the published WAN state.
 
-use crate::config::{same_net, Config, Mac};
+use crate::config::{Config, Mac};
 use crate::dhcp::{self, o, Packet};
 use crate::netlink::{ifindex, Rtnl};
 use crate::sys;
@@ -203,8 +203,8 @@ impl Client {
         let usable = !p.yiaddr.is_unspecified() && !p.yiaddr.is_broadcast() && !p.yiaddr.is_multicast() && !p.yiaddr.is_loopback();
         match (&self.state, p.kind()) {
             (State::Selecting, dhcp::OFFER) if usable => {
-                if same_net(p.yiaddr, c.lan_ip, c.lan_prefix) {
-                    sys::log("wan", sys::ERR, &format!("ISP offers {}, which overlaps the LAN: change the LAN subnet", p.yiaddr));
+                if let Some(net) = c.local_net(p.yiaddr) {
+                    sys::log("wan", sys::ERR, &format!("ISP offers {}, which overlaps the {net}: change its subnet", p.yiaddr));
                     self.wake = now + 30;
                     return Ok(());
                 }

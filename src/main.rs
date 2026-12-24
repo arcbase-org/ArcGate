@@ -10,6 +10,7 @@ mod dhcpd;
 mod dns;
 mod http;
 mod init;
+mod install;
 mod monitor;
 mod netd;
 mod netlink;
@@ -19,6 +20,7 @@ mod sys;
 mod timed;
 mod uci;
 mod wan;
+mod wlan;
 
 fn main() {
     let arg = std::env::args().nth(1);
@@ -31,6 +33,7 @@ fn main() {
         Some("dnsd") => dns::run(),
         Some("httpd") => http::run(),
         Some("timed") => timed::run(),
+        Some("wlan") => wlan::run(),
         Some("screen") => console::run("/dev/tty1"),
         Some("serial") => console::run(&console::serial_device()),
         Some("check") => check(std::env::args().nth(2)),

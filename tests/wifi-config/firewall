@@ -1,0 +1,15 @@
+config defaults
+	option flow_offloading '1'
+	option wan_ping '0'
+
+# config redirect
+#	option name 'web'
+#	option proto 'tcp'
+#	option src_dport '443'
+#	option dest_ip '192.168.1.10'
+#	option dest_port '443'
+
+# config rule
+#	option name 'allow-something-on-the-router'
+#	option proto 'udp'
+#	option dest_port '51820'

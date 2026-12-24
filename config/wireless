@@ -1,0 +1,16 @@
+# Wi-Fi access point, for images built with Wi-Fi support. Off until a radio
+# and a network are defined here (or in the web interface, page Wi-Fi).
+#
+# config wifi-device 'radio0'
+#	option phy 'phy0'
+#	option country 'IT'
+#	option band '5g'            # 2g or 5g
+#	option channel '36'         # or auto
+#	option htmode 'VHT80'       # HT20, HT40, VHT20, VHT40, VHT80
+#
+# config wifi-iface 'home'
+#	option device 'radio0'
+#	option network 'lan'        # lan or guest
+#	option ssid 'ArcGate'
+#	option encryption 'sae-mixed' # sae (WPA3), sae-mixed, psk2 (WPA2), none
+#	option key 'a long password'

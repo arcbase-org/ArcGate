@@ -1,0 +1,7 @@
+config system
+	option hostname 'arcgate'
+
+config timeserver 'ntp'
+	option enabled '1'
+	list server '0.pool.ntp.org'
+	list server '1.pool.ntp.org'

@@ -111,6 +111,7 @@ struct Net {
     c: Config,
     rt: Rtnl,
     ports: Vec<String>,
+    guest_ports: Vec<String>,
     wan: bool,
     uplink: Option<Uplink>,
     carrier: bool,
@@ -141,16 +142,17 @@ impl Net {
         let c = &self.c;
         let wan_nic = c.nic_of(&c.wan_dev).to_string();
         let wan = c.wan != WanProto::None && exists(&c.wan_dev);
+        let guest: Vec<String> = c.guest.iter().flat_map(|g| &g.ports).filter(|p| exists(p)).cloned().collect();
         let ports: Vec<String> = if c.lan_ports.is_empty() {
-            nics.iter().filter(|n| **n != c.wan_dev && **n != wan_nic).cloned().collect()
+            nics.iter().filter(|n| **n != c.wan_dev && **n != wan_nic && !guest.contains(n)).cloned().collect()
         } else {
             c.lan_ports.iter().filter(|p| exists(p)).cloned().collect()
         };
-        if ports == self.ports && wan == self.wan {
+        if ports == self.ports && guest == self.guest_ports && wan == self.wan {
             return Ok(());
         }
         // The flowtable hooks the physical NICs; the kernel sees through VLANs and PPPoE.
-        let mut fast: Vec<String> = ports.iter().map(|p| c.nic_of(p).to_string()).collect();
+        let mut fast: Vec<String> = ports.iter().chain(&guest).map(|p| c.nic_of(p).to_string()).collect();
         if wan {
             fast.push(wan_nic.clone());
         }
@@ -172,9 +174,16 @@ impl Net {
             self.rt.set_up(p)?;
             spread_rx(c.nic_of(p));
         }
+        for p in &guest {
+            self.rt.set_master(p, Some(sys::GUEST_BRIDGE))?;
+            let isolated = c.guest.as_ref().is_some_and(|g| g.isolate);
+            let _ = fs::write(format!("/sys/class/net/{p}/brport/isolated"), if isolated { "1" } else { "0" });
+            self.rt.set_up(p)?;
+            spread_rx(c.nic_of(p));
+        }
         // Ports of a previous configuration leave the bridge.
         for n in nics.iter().chain(c.vlans.iter().map(|v| &v.name)) {
-            if !ports.contains(n) && fs::exists(format!("/sys/class/net/{n}/brport")).unwrap_or(false) {
+            if !ports.contains(n) && !guest.contains(n) && fs::exists(format!("/sys/class/net/{n}/brport")).unwrap_or(false) {
                 self.rt.set_master(n, None)?;
             }
         }
@@ -210,7 +219,11 @@ impl Net {
             WanState::default().publish()?;
         }
         sys::log(WHO, sys::INFO, &format!("lan ports: [{}], wan: {}", ports.join(" "), if wan { &c.wan_dev } else { "none" }));
+        if !guest.is_empty() {
+            sys::log(WHO, sys::INFO, &format!("guest ports: [{}]", guest.join(" ")));
+        }
         self.ports = ports;
+        self.guest_ports = guest;
         self.wan = wan;
         Ok(())
     }
@@ -242,6 +255,16 @@ pub fn run() -> io::Result<()> {
     rt.set_up(sys::BRIDGE)?;
     rt.flush_addrs(sys::BRIDGE)?;
     rt.add_addr(sys::BRIDGE, c.lan_ip, c.lan_prefix)?;
+    match &c.guest {
+        Some(g) => {
+            rt.create_bridge(sys::GUEST_BRIDGE)?;
+            rt.set_up(sys::GUEST_BRIDGE)?;
+            rt.flush_addrs(sys::GUEST_BRIDGE)?;
+            rt.add_addr(sys::GUEST_BRIDGE, g.ip, g.prefix)?;
+        }
+        None if exists(sys::GUEST_BRIDGE) => rt.delete_link(sys::GUEST_BRIDGE)?,
+        None => {}
+    }
 
     // Before the VLAN it may have run on goes away.
     pppoe::close_stale_session();
@@ -260,7 +283,7 @@ pub fn run() -> io::Result<()> {
         rt.flush_addrs(n)?;
         let _ = rt.clear_qdisc(n);
     }
-    let mut net = Net { c, rt, ports: vec![], wan: false, uplink: None, carrier: false };
+    let mut net = Net { c, rt, ports: vec![], guest_ports: vec![], wan: false, uplink: None, carrier: false };
     net.sync()?;
     net.poll_carrier();
     sysctl("net/ipv4/ip_forward", "1");

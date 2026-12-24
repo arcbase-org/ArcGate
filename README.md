@@ -2,7 +2,8 @@
 
 A router operating system in the spirit of OpenWrt, whose entire userspace is a
 single statically linked Rust binary. No shell, no busybox, no libc on disk, no
-package manager: the root filesystem contains one file, `/init`.
+package manager: the root filesystem contains one file, `/init`. (Images with
+Wi-Fi add `/hostapd` and the firmware of the cards.)
 
 The kernel is Linux (as in OpenWrt), reduced to what a router needs and built
 without loadable modules. Kernel and userspace are linked into one EFI
@@ -20,6 +21,8 @@ not make it your only router.
 | Fast path | established TCP/UDP flows bypass the forwarding path (`flowtable`), RPS across cores, optional CAKE upload shaping |
 | WAN | DHCP client, static address or PPPoE (PAP, CHAP-MD5), on a port or on a VLAN of it |
 | LAN | bridge of untagged and VLAN-tagged ports, DHCP server with static hosts and persistent leases |
+| Guests | separate network that reaches the internet and nothing else, on ports, VLANs or Wi-Fi |
+| Wi-Fi | access point with WPA2/WPA3, up to four names per radio (`make image-wifi`) |
 | DNS | caching forwarder, local names, blocklist, DNS-rebinding protection |
 | Time | SNTP client |
 | Management | web interface on `http://192.168.1.1/`, console on screen and serial port, live full-screen `monitor` |
@@ -28,11 +31,11 @@ not make it your only router.
 ## What it does not do (yet)
 
 - **IPv6** — not compiled in, so nothing leaks around the firewall either
-- **Wi-Fi**, VPN, SSH, HTTPS for the web interface
-- Separate networks per VLAN (a guest network with its own subnet): tagged LAN
-  ports all join the one LAN
+- VPN, SSH, HTTPS for the web interface
+- More than two local networks: there is the LAN and one guest network
 - Packages, and in-place upgrades (replace `EFI/BOOT/BOOTX64.EFI` on the boot partition)
-- Anything other than x86-64 machines with UEFI. Secure Boot must be off.
+- Anything other than x86-64 machines. They may boot with UEFI (Secure Boot must
+  be off) or with a legacy BIOS
 
 ## Build
 
@@ -40,7 +43,7 @@ On Ubuntu 24.04, with a Rust toolchain ≥ 1.83:
 
 ```sh
 sudo apt install build-essential flex bison bc libelf-dev libssl-dev cpio zstd \
-    linux-source fdisk mtools e2fsprogs
+    linux-source fdisk mtools e2fsprogs syslinux syslinux-common
 make image          # build/arcgate.img
 ```
 
@@ -55,11 +58,31 @@ console and the ArcGate prompt are on `ttyS0` at 115200 8N1, the whole boot is
 printed there (no `quiet`), and the virtual terminals, framebuffer and keyboard
 drivers are left out. If the board wires its console to another port, build with
 `CONSOLE=ttyS1 make image-serial`; the prompt always follows the last
-`console=ttyS…` on the kernel command line. The firmware must be UEFI (on most
-appliances: with its own serial redirection), as for the normal image.
+`console=ttyS…` on the kernel command line.
 
 Connect with any terminal program, e.g. `picocom -b 115200 /dev/ttyUSB0`, and
 press Enter for the prompt.
+
+### Wi-Fi
+
+`make image-wifi` builds `build/arcgate-wifi.img`, with the drivers for Qualcomm
+Atheros AR9xxx (`ath9k`) and QCA98xx (`ath10k`) and MediaTek MT7915 and MT7921
+cards. It also needs
+
+```sh
+sudo apt install libnl-genl-3-dev pkg-config wireless-regdb dpkg-dev    # and deb-src enabled in the apt sources
+```
+
+`hostapd` is compiled from Ubuntu's source package and linked statically; the
+firmware comes from Ubuntu's packages (`scripts/firmware.list`; add files there
+for other cards of the same drivers) and keeps its vendors' licences.
+
+### Ports to other boards
+
+`scripts/build-kernel.sh` merges any list of kernel fragments (`VARIANT="serial wifi
+/path/to/board.config"`), `KERNEL_SRC` points it to a patched source tree and
+`ARCGATE_CONFIG` to a directory with the board's default configuration. A port
+needs no change here.
 
 ## Web interface
 
@@ -73,6 +96,8 @@ visit asks for a password. The interface follows the browser's language
 | Devices | every device that asked for an address; reserve a fixed address and a name for it, forward ports to it |
 | Internet | DHCP, PPPoE, static address or off; internet port and VLAN ID; DNS servers; upload limit (CAKE) |
 | Local network | router address and mask, LAN ports (tagged ones too), DHCP range and lease time, local domain. Moving to another subnet with the same mask moves the reservations and port forwards along |
+| Wi-Fi | band, channel and country of each radio; name and password of the home and guest Wi-Fi; connected devices and their signal |
+| Guest network | on or off, address, cable ports and VLANs for guests, who is connected |
 | Firewall | port forwards and ports open on the router, with on/off switches; ping and fast path |
 | DNS & blocking | rebinding protection, cache size, blocked domains (one at a time, or paste a hosts file) |
 | System | router name, time servers, password, language, recent messages, reboot, and the raw configuration files for anything the forms do not cover |
@@ -110,6 +135,40 @@ the web overview, say whether the server is missing or refused the login. The
 password is stored in clear text in `network`, as on OpenWrt: PAP and CHAP both
 need it.
 
+## Guest network and Wi-Fi
+
+In `network`, `dhcp` and `wireless`, as in OpenWrt:
+
+```
+config interface 'guest'
+	option ipaddr '192.168.50.1'
+	option netmask '255.255.255.0'
+	list ports 'eth0.20'            # optional: ports or VLANs for guests
+
+config dhcp 'guest'
+
+config wifi-device 'radio0'
+	option country 'IT'
+	option band '5g'                # 2g or 5g
+	option channel '36'             # or auto
+	option htmode 'VHT80'           # HT20 HT40 VHT20 VHT40 VHT80
+
+config wifi-iface
+	option device 'radio0'
+	option network 'guest'          # or lan
+	option ssid 'Guests'
+	option encryption 'sae-mixed'   # sae (WPA3), sae-mixed, psk2 (WPA2), none
+	option key 'at least 8 characters'
+```
+
+Guests get an address, DNS and the internet. The firewall lets them reach neither
+the LAN nor the web interface, DNS does not tell them the names of your devices,
+and they cannot reach each other (`option isolate '0'` allows that).
+
+`status` shows each radio and its clients, `log` what hostapd says. Channels
+52 to 144 need radar detection: they work only with cards whose driver offers it.
+Passwords are stored in clear text in `wireless`.
+
 ## Watching the router from the console
 
 These work on the screen and on the serial port alike:
@@ -136,6 +195,9 @@ Writing the image **erases the target disk**:
 sudo dd if=build/arcgate.img of=/dev/sdX bs=4M conv=fsync
 ```
 
+From a USB stick, `install` on the console lists the disks and copies the running
+system, configuration included, to another one.
+
 The first NIC (`eth0`) is the LAN, the second (`eth1`) the WAN. Connect a computer
 to the LAN port, open `http://192.168.1.1/` and choose a password. Do this before
 connecting anyone else: until then, whoever opens the page first sets it. Anyone
@@ -144,6 +206,8 @@ with a keyboard or serial cable on the router has full control, as on OpenWrt.
 ## Test
 
 ```sh
+make test-wifi      # Wi-Fi and guest network with simulated radios, in QEMU
+make test-bios      # boots from a legacy BIOS and installs to a second disk
 make test           # unit tests, including mutated DNS and DHCP packets
 sudo make test-nft  # loads the real ruleset into a throwaway network namespace
 sudo make test-vm   # boots the image between a fake ISP and a fake LAN client;
@@ -166,7 +230,8 @@ but fail and restart independently.
 | `dnsd` | `dns.rs` | DNS, runs as `nobody` |
 | `httpd` | `http.rs` `web/index.html` | web interface and API (`tests/ui.js` drives it in a browser) |
 | `timed` | `timed.rs` | clock |
-| `screen`, `serial` | `console.rs` `monitor.rs` | local console and live views |
+| `wlan` | `wlan.rs` | configures and supervises hostapd |
+| `screen`, `serial` | `console.rs` `monitor.rs` `install.rs` | local console and live views |
 
 Services publish their state as small files in `/run/arcgate`. Persistent data
 (configuration, leases, password hash) lives on the partition labelled

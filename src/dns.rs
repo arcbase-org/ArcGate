@@ -324,7 +324,19 @@ impl Zone {
         }
         self.upstreams = if wan.dns.is_empty() { self.c.wan_dns.clone() } else { wan.dns.clone() };
         // Never forward to ourselves.
-        self.upstreams.retain(|u| *u != self.c.lan_ip && !u.is_loopback());
+        let guest = self.c.guest.as_ref().map(|g| g.ip);
+        self.upstreams.retain(|u| *u != self.c.lan_ip && Some(*u) != guest && !u.is_loopback());
+    }
+
+    /// The same for a guest, who learns nothing about the devices on the LAN:
+    /// local names and private addresses do not exist.
+    fn answer_guest(&self, req: &[u8], q: &Query) -> Option<Vec<u8>> {
+        let local = suffixes(&q.name).any(|s| s == self.domain) || (q.name[0] > 0 && q.name[q.name[0] as usize + 1] == 0);
+        let private = reverse(&q.name).is_some_and(|ip| is_private(ip) || self.c.local_net(ip).is_some());
+        if local || private {
+            return Some(respond(req, q.qend, NXDOMAIN, None));
+        }
+        self.answer(req, q)
     }
 
     /// Answer without going upstream, if policy or local data says so.
@@ -478,7 +490,8 @@ impl Server {
         };
         let w = Waiter { via, from, head: b[..q.qend].to_vec(), max_udp: q.max_udp };
         let zone = self.zone.read().unwrap();
-        if let Some(r) = zone.answer(b, &q) {
+        let local = if via == GUEST_SOCKET { zone.answer_guest(b, &q) } else { zone.answer(b, &q) };
+        if let Some(r) = local {
             return drop(self.listen[via].send_to(&r, from));
         }
         if self.cache.get(&q.key, sys::uptime(), &mut self.out) {
@@ -563,13 +576,19 @@ impl Server {
     }
 }
 
+/// Index of the guest network's listening socket, after the LAN and loopback.
+const GUEST_SOCKET: usize = 2;
+
 pub fn run() -> io::Result<()> {
     let c = Config::load_or_default("dnsd");
     let any = Ipv4Addr::UNSPECIFIED;
-    let bind =
-        |ty| -> io::Result<[OwnedFd; 2]> { Ok([sys::listen4(ty, any, 53, Some(sys::BRIDGE))?, sys::listen4(ty, any, 53, Some("lo"))?]) };
+    let mut devs = vec![sys::BRIDGE, "lo"];
+    if c.guest.is_some() {
+        devs.push(sys::GUEST_BRIDGE); // at GUEST_SOCKET
+    }
+    let bind = |ty| devs.iter().map(|d| sys::listen4(ty, any, 53, Some(d))).collect::<io::Result<Vec<OwnedFd>>>();
     let listen: Vec<UdpSocket> = bind(libc::SOCK_DGRAM)?.into_iter().map(UdpSocket::from).collect();
-    let tcp = bind(libc::SOCK_STREAM)?.map(TcpListener::from);
+    let tcp: Vec<TcpListener> = bind(libc::SOCK_STREAM)?.into_iter().map(TcpListener::from).collect();
 
     let mut zone = Zone::new(c);
     zone.load_blocklist(&fs::read_to_string(format!("{}/blocklist", sys::CONF)).unwrap_or_default());
@@ -581,9 +600,9 @@ pub fn run() -> io::Result<()> {
     sys::drop_privileges()?;
 
     let zone = Arc::new(RwLock::new(zone));
-    for l in tcp {
+    for (i, l) in tcp.into_iter().enumerate() {
         let z = zone.clone();
-        std::thread::Builder::new().stack_size(64 << 10).spawn(move || tcp_server(l, z))?;
+        std::thread::Builder::new().stack_size(64 << 10).spawn(move || tcp_server(l, z, i == GUEST_SOCKET))?;
     }
 
     let ep = Epoll::new()?;
@@ -643,7 +662,7 @@ pub fn run() -> io::Result<()> {
 
 static TCP_ACTIVE: AtomicUsize = AtomicUsize::new(0);
 
-fn tcp_server(l: TcpListener, zone: Arc<RwLock<Zone>>) {
+fn tcp_server(l: TcpListener, zone: Arc<RwLock<Zone>>, guest: bool) {
     for s in l.incoming().flatten() {
         if TCP_ACTIVE.fetch_add(1, Ordering::Relaxed) >= MAX_TCP {
             TCP_ACTIVE.fetch_sub(1, Ordering::Relaxed);
@@ -651,7 +670,7 @@ fn tcp_server(l: TcpListener, zone: Arc<RwLock<Zone>>) {
         }
         let z = zone.clone();
         let spawned = std::thread::Builder::new().stack_size(64 << 10).spawn(move || {
-            let _ = tcp_client(s, &z);
+            let _ = tcp_client(s, &z, guest);
             TCP_ACTIVE.fetch_sub(1, Ordering::Relaxed);
         });
         if spawned.is_err() {
@@ -672,7 +691,7 @@ fn write_frame(s: &mut TcpStream, b: &[u8]) -> io::Result<()> {
     s.write_all(&[&(b.len() as u16).to_be_bytes(), b].concat())
 }
 
-fn tcp_client(mut s: TcpStream, zone: &RwLock<Zone>) -> io::Result<()> {
+fn tcp_client(mut s: TcpStream, zone: &RwLock<Zone>, guest: bool) -> io::Result<()> {
     let t = Some(Duration::from_secs(5));
     s.set_read_timeout(t)?;
     s.set_write_timeout(t)?;
@@ -686,7 +705,7 @@ fn tcp_client(mut s: TcpStream, zone: &RwLock<Zone>) -> io::Result<()> {
             Ok(q) => {
                 let (local, ups, protect) = {
                     let z = zone.read().unwrap();
-                    (z.answer(&b, &q), z.upstreams.clone(), z.c.rebind_protection)
+                    (if guest { z.answer_guest(&b, &q) } else { z.answer(&b, &q) }, z.upstreams.clone(), z.c.rebind_protection)
                 };
                 local
                     .or_else(|| ups.iter().find_map(|u| tcp_ask(*u, &b, &q, protect).ok()))

@@ -7,11 +7,18 @@ use std::net::Ipv4Addr;
 
 pub type Mac = [u8; 6];
 
-pub const FILES: [(&str, &str); 4] = [
-    ("network", include_str!("../config/network")),
-    ("dhcp", include_str!("../config/dhcp")),
-    ("firewall", include_str!("../config/firewall")),
-    ("system", include_str!("../config/system")),
+/// The files with their defaults. A board port builds with its own directory.
+macro_rules! default_config {
+    ($name:literal) => {
+        ($name, include_str!(concat!(env!("ARCGATE_CONFIG"), "/", $name)))
+    };
+}
+pub const FILES: [(&str, &str); 5] = [
+    default_config!("network"),
+    default_config!("dhcp"),
+    default_config!("firewall"),
+    default_config!("system"),
+    default_config!("wireless"),
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +37,50 @@ pub struct Pppoe {
     pub service: Option<String>,
     pub ac: Option<String>,
     pub mtu: u16,
+}
+
+/// A second network that reaches the internet and nothing else.
+#[derive(Clone, Debug)]
+pub struct Guest {
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+    pub ports: Vec<String>,
+    pub dhcp: Option<Pool>,
+    /// Keep guests from reaching each other.
+    pub isolate: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Security {
+    Open,
+    Wpa2,
+    /// WPA3 for devices that can, WPA2 for the others.
+    Mixed,
+    Wpa3,
+}
+
+/// One Wi-Fi name on a radio.
+#[derive(Clone, Debug)]
+pub struct Wlan {
+    pub ssid: String,
+    pub security: Security,
+    pub key: String,
+    pub guest: bool,
+    pub hidden: bool,
+    pub isolate: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Radio {
+    pub name: String,
+    pub phy: String,
+    pub country: String,
+    pub band5: bool,
+    /// 0 lets hostapd pick the quietest.
+    pub channel: u16,
+    pub width: u16,
+    pub vht: bool,
+    pub nets: Vec<Wlan>,
 }
 
 /// The kernel interface a PPPoE session runs on: the IP side of the WAN.
@@ -79,6 +130,8 @@ pub struct Config {
     pub peer_dns: bool,
     pub upload_kbit: u64,
     pub dhcp: Option<Pool>,
+    pub guest: Option<Guest>,
+    pub radios: Vec<Radio>,
     pub hosts: Vec<Host>,
     pub domain: String,
     pub dns_cache: usize,
@@ -134,7 +187,7 @@ pub fn label(s: &str) -> Option<String> {
 
 type R<T> = Result<T, String>;
 
-/// Files the web interface and the console may edit: the four above and the DNS blocklist.
+/// Files the web interface and the console may edit: those above and the DNS blocklist.
 pub fn editable(name: &str) -> bool {
     name == "blocklist" || FILES.iter().any(|(n, _)| *n == name)
 }
@@ -234,6 +287,136 @@ fn dns_name(s: &str) -> Option<String> {
     s.split('.').map(label).collect::<Option<Vec<_>>>().map(|l| l.join("."))
 }
 
+/// The DHCP pool of a network, `None` if it hands out no addresses.
+fn pool(dhcp: &Doc, name: &str, ip: Ipv4Addr, prefix: u8) -> R<Option<Pool>> {
+    let Some(s) = dhcp.named("dhcp", name) else { return Ok(None) };
+    if opt(Some(s), "ignore", boolean)?.unwrap_or(false) {
+        return Ok(None);
+    }
+    let net = u32::from(ip) & mask(prefix);
+    let bcast = net | !mask(prefix);
+    let start = opt(Some(s), "start", |v| v.parse::<u32>().ok())?.unwrap_or(100);
+    let limit = opt(Some(s), "limit", |v| v.parse::<u32>().ok().filter(|&n| n > 0))?.unwrap_or(150);
+    let first = net.checked_add(start).filter(|&f| f > net && f < bcast);
+    let first = first.ok_or_else(|| format!("dhcp: 'start' is outside the {name} subnet"))?;
+    Ok(Some(Pool {
+        first: first.into(),
+        last: first.saturating_add(limit - 1).min(bcast - 1).into(),
+        lease_secs: opt(Some(s), "leasetime", duration)?.unwrap_or(43200),
+    }))
+}
+
+/// A router address inside a usable subnet.
+fn check_router_ip(what: &str, ip: Ipv4Addr, prefix: u8) -> R<()> {
+    if !(8..=30).contains(&prefix) {
+        return Err(format!("network: {what} netmask must be between /8 and /30"));
+    }
+    let net = u32::from(ip) & mask(prefix);
+    let end = u32::from(ip) == net || u32::from(ip) == net | !mask(prefix);
+    if end || ip.is_loopback() || ip.is_multicast() || ip.is_unspecified() {
+        return Err(format!("network: {what} ipaddr is not a usable host address"));
+    }
+    Ok(())
+}
+
+fn radios(doc: &Doc, has_guest: bool) -> R<Vec<Radio>> {
+    let off = |s: &Section| opt(Some(s), "disabled", boolean).map(|d| d.unwrap_or(false));
+    let mut out: Vec<Radio> = Vec::new();
+    for (i, s) in doc.of_kind("wifi-device").enumerate() {
+        let name = s.name.clone().ok_or("wireless: every wifi-device needs a name")?;
+        let err = |e: String| format!("wireless: {name}: {e}");
+        let phy = opt(Some(s), "phy", ifname).map_err(err)?.unwrap_or_else(|| format!("phy{i}"));
+        if off(s)? {
+            continue;
+        }
+        let country =
+            need(s, "country", |v| (v.len() == 2 && v.bytes().all(|b| b.is_ascii_uppercase())).then(|| v.to_string())).map_err(err)?;
+        let band5 = need(s, "band", |v| match v {
+            "2g" => Some(false),
+            "5g" => Some(true),
+            _ => None,
+        })
+        .map_err(err)?;
+        let channel = opt(Some(s), "channel", |v| if v == "auto" { Some(0) } else { v.parse::<u16>().ok() }).map_err(err)?.unwrap_or(0);
+        let (vht, width) = opt(Some(s), "htmode", |v| match v {
+            "HT20" => Some((false, 20)),
+            "HT40" => Some((false, 40)),
+            "VHT20" => Some((true, 20)),
+            "VHT40" => Some((true, 40)),
+            "VHT80" => Some((true, 80)),
+            _ => None,
+        })
+        .map_err(err)?
+        .unwrap_or(if band5 { (true, 80) } else { (false, 20) });
+        let known = match (band5, channel) {
+            (_, 0) => true,
+            (false, c) => (1..=13).contains(&c),
+            (true, c) => ((36..=64).contains(&c) || (100..=144).contains(&c)) && c % 4 == 0 || (149..=165).contains(&c) && c % 4 == 1,
+        };
+        if !known {
+            return Err(err(format!("no channel {channel} in this band")));
+        }
+        if vht && !band5 {
+            return Err(err("VHT modes need the 5g band".into()));
+        }
+        if channel == 165 && width != 20 {
+            return Err(err("channel 165 is only 20 MHz wide".into()));
+        }
+        if out.iter().any(|r| r.phy == phy || r.name == name) {
+            return Err(err(format!("{phy} is used twice")));
+        }
+        out.push(Radio { name, phy, country, band5, channel, width, vht, nets: vec![] });
+    }
+    for s in doc.of_kind("wifi-iface") {
+        let ssid = need(s, "ssid", |v| ((1..=32).contains(&v.len()) && !v.chars().any(char::is_control)).then(|| v.to_string()))
+            .map_err(|e| format!("wireless: {e}"))?;
+        let err = |e: String| format!("wireless: {ssid}: {e}");
+        let device = need(s, "device", |v| Some(v.to_string())).map_err(err)?;
+        if !doc.of_kind("wifi-device").any(|d| d.name.as_deref() == Some(&device)) {
+            return Err(err(format!("no wifi-device '{device}'")));
+        }
+        if s.get("mode").is_some_and(|m| m != "ap") {
+            return Err(err("only mode 'ap' is supported".into()));
+        }
+        let security = need(s, "encryption", |v| match v {
+            "none" => Some(Security::Open),
+            "psk2" => Some(Security::Wpa2),
+            "sae-mixed" => Some(Security::Mixed),
+            "sae" => Some(Security::Wpa3),
+            _ => None,
+        })
+        .map_err(err)?;
+        // Printable ASCII, as WPA defines passphrases. The value is not repeated in errors.
+        let key = s.get("key").unwrap_or("").to_string();
+        if security != Security::Open && !((8..=63).contains(&key.len()) && key.bytes().all(|b| (0x20..0x7f).contains(&b))) {
+            return Err(err("the password must be 8 to 63 plain characters".into()));
+        }
+        let guest = opt(Some(s), "network", |v| match v {
+            "lan" => Some(false),
+            "guest" => Some(true),
+            _ => None,
+        })
+        .map_err(err)?
+        .unwrap_or(false);
+        let hidden = opt(Some(s), "hidden", boolean).map_err(err)?.unwrap_or(false);
+        let isolate = opt(Some(s), "isolate", boolean).map_err(err)?.unwrap_or(false);
+        if off(s)? {
+            continue;
+        }
+        if guest && !has_guest {
+            return Err(err("the guest network is not defined".into()));
+        }
+        if let Some(r) = out.iter_mut().find(|r| r.name == device) {
+            if r.nets.len() == 4 {
+                return Err(err(format!("{device} already has four networks")));
+            }
+            r.nets.push(Wlan { ssid, security, key: key.clone(), guest, hidden, isolate });
+        }
+    }
+    out.retain(|r| !r.nets.is_empty());
+    Ok(out)
+}
+
 impl Config {
     /// Load `dir`, substituting the text of some files (to validate edits).
     pub fn load(dir: &str, replace: &[(&str, &str)]) -> R<Config> {
@@ -249,7 +432,7 @@ impl Config {
             };
             docs.push(Doc::parse(&text).map_err(|e| format!("{name}: {e}"))?);
         }
-        Self::from_docs(&docs[0], &docs[1], &docs[2], &docs[3])
+        Self::from_docs(&docs[0], &docs[1], &docs[2], &docs[3], &docs[4])
     }
 
     pub fn defaults() -> Config {
@@ -265,19 +448,14 @@ impl Config {
         })
     }
 
-    fn from_docs(network: &Doc, dhcp: &Doc, firewall: &Doc, system: &Doc) -> R<Config> {
+    fn from_docs(network: &Doc, dhcp: &Doc, firewall: &Doc, system: &Doc, wireless: &Doc) -> R<Config> {
         let lan = network.named("interface", "lan").ok_or("network: interface 'lan' is missing")?;
         let lan_ip = need(lan, "ipaddr", ip)?;
         let lan_prefix = need(lan, "netmask", netmask)?;
-        if !(8..=30).contains(&lan_prefix) {
-            return Err("network: LAN netmask must be between /8 and /30".into());
-        }
+        check_router_ip("LAN", lan_ip, lan_prefix)?;
         let net = u32::from(lan_ip) & mask(lan_prefix);
         let bcast = net | !mask(lan_prefix);
         let usable = |a: Ipv4Addr| same_net(a, lan_ip, lan_prefix) && u32::from(a) != net && u32::from(a) != bcast;
-        if !usable(lan_ip) || lan_ip.is_loopback() || lan_ip.is_multicast() || lan_ip.is_unspecified() {
-            return Err("network: LAN ipaddr is not a usable host address".into());
-        }
         let lan_ports =
             lan.list("ports").iter().map(|p| ifname(p).ok_or_else(|| format!("network: bad port name '{p}'"))).collect::<R<Vec<_>>>()?;
 
@@ -302,8 +480,33 @@ impl Config {
         if lan_ports.contains(&wan_dev) {
             return Err(format!("network: {wan_dev} is both a LAN port and the WAN device"));
         }
+        let g = network.named("interface", "guest");
+        let guest_on = g.is_some() && !opt(g, "disabled", boolean)?.unwrap_or(false);
+        let guest = match g.filter(|_| guest_on) {
+            None => None,
+            Some(g) => {
+                let (ip, prefix) = (need(g, "ipaddr", ip)?, need(g, "netmask", netmask)?);
+                check_router_ip("guest", ip, prefix)?;
+                if same_net(ip, lan_ip, prefix.min(lan_prefix)) {
+                    return Err("network: guest and LAN subnets overlap".into());
+                }
+                let ports: Vec<String> =
+                    g.list("ports").iter().map(|p| ifname(p).ok_or_else(|| format!("network: bad port name '{p}'"))).collect::<R<_>>()?;
+                if let Some(p) = ports.iter().find(|p| **p == wan_dev || lan_ports.contains(p)) {
+                    return Err(format!("network: {p} is in the guest network and somewhere else too"));
+                }
+                Some(Guest {
+                    ip,
+                    prefix,
+                    ports,
+                    dhcp: pool(dhcp, "guest", ip, prefix)?,
+                    isolate: opt(Some(g), "isolate", boolean)?.unwrap_or(true),
+                })
+            }
+        };
+        let guest_ports = guest.iter().flat_map(|g| &g.ports);
         // Dotted names not declared as devices are VLANs too.
-        for name in lan_ports.iter().chain([&wan_dev]) {
+        for name in lan_ports.iter().chain([&wan_dev]).chain(guest_ports) {
             if vlans.iter().any(|v| v.name == *name) {
                 continue;
             }
@@ -332,6 +535,9 @@ impl Config {
                 if same_net(ip_, lan_ip, prefix.min(lan_prefix)) {
                     return Err("network: WAN and LAN subnets overlap".into());
                 }
+                if guest.as_ref().is_some_and(|g| same_net(ip_, g.ip, prefix.min(g.prefix))) {
+                    return Err("network: WAN and guest subnets overlap".into());
+                }
                 WanProto::Static { ip: ip_, prefix, gateway: need(w, "gateway", ip)? }
             }
             Some("pppoe") => {
@@ -353,20 +559,8 @@ impl Config {
             .map(|s| ip(s).ok_or_else(|| format!("network: bad dns server '{s}'")))
             .collect::<R<Vec<_>>>()?;
 
-        let pool = match dhcp.named("dhcp", "lan") {
-            Some(s) if !opt(Some(s), "ignore", boolean)?.unwrap_or(false) => {
-                let start = opt(Some(s), "start", |v| v.parse::<u32>().ok())?.unwrap_or(100);
-                let limit = opt(Some(s), "limit", |v| v.parse::<u32>().ok().filter(|&n| n > 0))?.unwrap_or(150);
-                let first = net.checked_add(start).filter(|&f| f > net && f < bcast);
-                let first = first.ok_or("dhcp: 'start' is outside the LAN subnet")?;
-                Some(Pool {
-                    first: first.into(),
-                    last: first.saturating_add(limit - 1).min(bcast - 1).into(),
-                    lease_secs: opt(Some(s), "leasetime", duration)?.unwrap_or(43200),
-                })
-            }
-            _ => None,
-        };
+        let radios = radios(wireless, guest.is_some())?;
+        let pool = pool(dhcp, "lan", lan_ip, lan_prefix)?;
         let mut hosts: Vec<Host> = Vec::new();
         for s in dhcp.of_kind("host") {
             let h = Host { name: need(s, "name", label)?, mac: opt(Some(s), "mac", parse_mac)?, ip: need(s, "ip", ip)? };
@@ -436,6 +630,8 @@ impl Config {
             peer_dns: opt(w, "peerdns", boolean)?.unwrap_or(true),
             upload_kbit: opt(w, "upload", |v| v.parse().ok().filter(|&v| v <= 100_000_000))?.unwrap_or(0),
             dhcp: pool,
+            guest,
+            radios,
             hosts,
             domain: opt(d, "domain", dns_name)?.unwrap_or_else(|| "lan".into()),
             dns_cache: opt(d, "cachesize", |v| v.parse().ok().filter(|&v| v <= 262_144))?.unwrap_or(4096),
@@ -446,6 +642,20 @@ impl Config {
             rules,
             ntp,
         })
+    }
+
+    /// The configuration as the guest network's DHCP server sees it.
+    pub fn guest_view(&self) -> Option<Config> {
+        let g = self.guest.as_ref()?;
+        Some(Config { lan_ip: g.ip, lan_prefix: g.prefix, dhcp: g.dhcp, hosts: vec![], ..self.clone() })
+    }
+
+    /// The local network an address belongs to, if any: the WAN must not use it.
+    pub fn local_net(&self, ip: Ipv4Addr) -> Option<&'static str> {
+        if same_net(ip, self.lan_ip, self.lan_prefix) {
+            return Some("LAN");
+        }
+        self.guest.as_ref().filter(|g| same_net(ip, g.ip, g.prefix)).map(|_| "guest network")
     }
 
     /// The interface IP traffic to the internet uses: the PPP link over PPPoE.
@@ -535,6 +745,57 @@ mod tests {
             "config device\noption type 8021q\noption ifname eth2.10\noption vid 7",
         ] {
             assert!(with("network", &format!("{lan}{bad}")).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn guest_network() {
+        let base = "config interface lan\noption ipaddr 192.168.1.1\noption netmask 255.255.255.0\n";
+        let guest = "config interface guest\noption ipaddr 192.168.50.1\noption netmask 255.255.255.0\n";
+        let dhcp = "config dhcp guest\noption start 10\noption limit 20\n";
+        let load = |net: &str| Config::load("/nonexistent", &[("network", net), ("dhcp", dhcp)]);
+        let c = load(&format!("{base}{guest}list ports eth0.20\n")).unwrap();
+        let g = c.guest.as_ref().unwrap();
+        assert!(g.isolate && c.vlans.iter().any(|v| v.name == "eth0.20" && v.vid == 20));
+        assert_eq!(g.dhcp.unwrap().first, "192.168.50.10".parse::<Ipv4Addr>().unwrap());
+        assert_eq!(c.guest_view().unwrap().lan_ip, g.ip);
+        assert_eq!((c.local_net("192.168.50.9".parse().unwrap()), c.local_net("8.8.8.8".parse().unwrap())), (Some("guest network"), None));
+        assert!(load(&format!("{base}{guest}option disabled 1\n")).unwrap().guest.is_none());
+        assert!(load(base).unwrap().guest.is_none());
+        for bad in [
+            format!("{base}{}", guest.replace("50.1", "1.129")),
+            format!("{base}{}", guest.replace("50.1", "50.0")),
+            format!("{base}list ports eth0\n{guest}list ports eth0\n"),
+            format!("{base}{guest}list ports eth1\n"),
+        ] {
+            assert!(load(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn wireless() {
+        let dev = "config wifi-device radio0\noption country IT\noption band 5g\noption channel 36\n";
+        let net =
+            "config wifi-iface\noption device radio0\noption ssid 'Casa mia'\noption encryption sae-mixed\noption key 'dodici caratteri'\n";
+        assert!(Config::defaults().radios.is_empty());
+        let c = with("wireless", &format!("{dev}{net}")).unwrap();
+        let r = &c.radios[0];
+        assert_eq!((r.phy.as_str(), r.band5, r.channel, r.width, r.vht), ("phy0", true, 36, 80, true));
+        assert_eq!((r.nets[0].ssid.as_str(), r.nets[0].security, r.nets[0].guest), ("Casa mia", Security::Mixed, false));
+        assert!(with("wireless", &format!("{dev}option disabled 1\n{net}")).unwrap().radios.is_empty());
+        assert!(with("wireless", dev).unwrap().radios.is_empty(), "a radio without networks stays off");
+        for (a, b) in [
+            ("IT", "it"),
+            ("5g", "6g"),
+            ("36", "37"),
+            ("'dodici caratteri'", "short"),
+            ("sae-mixed", "wep"),
+            ("radio0\noption ssid", "radio9\noption ssid"),
+            ("'Casa mia'", "''"),
+            ("sae-mixed", "sae-mixed\noption network guest"),
+        ] {
+            let e = with("wireless", &format!("{dev}{net}").replace(a, b)).err();
+            assert!(e.as_ref().is_some_and(|e| e.starts_with("wireless: ") && !e.contains("short")), "{b}: {e:?}");
         }
     }
 

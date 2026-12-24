@@ -4,7 +4,7 @@
 //! Only the control protocols run here. Once the session exists, the kernel's
 //! PPP driver carries the IP packets: they never pass through this process.
 
-use crate::config::{same_net, Config, Mac, Pppoe as Settings, PPP_DEV};
+use crate::config::{Config, Mac, Pppoe as Settings, PPP_DEV};
 use crate::netlink::{ifindex, Rtnl};
 use crate::sys;
 use crate::wan::{dns_servers, WanState};
@@ -851,8 +851,8 @@ impl Client {
         if self.phase == Phase::Network && self.ipcp.ack_rcvd && self.ipcp.ack_sent {
             if self.ip.is_unspecified() {
                 self.restart("the server gave no address", Duration::from_secs(10));
-            } else if same_net(self.ip, c.lan_ip, c.lan_prefix) {
-                self.restart(&format!("the provider assigns {}, inside the LAN: change the LAN subnet", self.ip), Duration::from_secs(60));
+            } else if let Some(net) = c.local_net(self.ip) {
+                self.restart(&format!("the provider assigns {}, inside the {net}: change its subnet", self.ip), Duration::from_secs(60));
             } else {
                 self.up(c, rt)?;
             }

@@ -558,6 +558,19 @@ impl Monitor {
                 line(Style::Warn, format!("wan {} down: {why}", c.wan_dev))
             }
         });
+        if let Some(g) = &c.guest {
+            v.push(line(
+                Style::Plain,
+                format!("guest {} {}/{}  leases {}", sys::GUEST_BRIDGE, g.ip, g.prefix, dhcpd::active_guests().len()),
+            ));
+        }
+        for r in crate::wlan::states(c) {
+            let style = if r.state == "enabled" { Style::Plain } else { Style::Warn };
+            v.push(line(
+                style,
+                format!("wifi {} {} channel {}  clients {}  {}", r.phy, r.state, r.channel, r.stations.len(), r.ssids.join(", ")),
+            ));
+        }
         v.push(line(
             Style::Plain,
             format!("lan {} {}/{}  http://{}/  leases {}", sys::BRIDGE, c.lan_ip, c.lan_prefix, c.lan_ip, dhcpd::active().len()),
@@ -580,6 +593,8 @@ impl Monitor {
             let rate = |a: u64, b: u64| human(a.saturating_sub(b) as f64 * 8.0 / dt, "b/s");
             let role = if n.name == c.wan_dev || n.name == c.wan_iface() || n.name == c.nic_of(&c.wan_dev) {
                 "wan"
+            } else if n.name == sys::GUEST_BRIDGE || c.guest.as_ref().is_some_and(|g| g.ports.contains(&n.name)) {
+                "guest"
             } else if n.name == sys::BRIDGE {
                 "bridge"
             } else if fs::exists(p("master")).unwrap_or(false) {

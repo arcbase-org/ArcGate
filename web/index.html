@@ -232,6 +232,15 @@ const IT={
 'Session':'Sessione','Log out':'Esci','Log out everywhere':'Esci da tutti i dispositivi','Reboot router':'Riavvia il router','Reboot the router? The network will be down for about half a minute.':'Riavviare il router? La rete non sarà disponibile per circa mezzo minuto.','Rebooting. This page reconnects by itself.':'Riavvio in corso. La pagina si ricollegherà da sola.',
 'Advanced: edit configuration files':'Avanzate: modifica i file di configurazione','UCI syntax, as in OpenWrt. Checked before it is saved.':'Sintassi UCI, come in OpenWrt. Viene verificata prima del salvataggio.',
 'The router did not answer':'Il router non risponde','Connection lost, retrying…':'Connessione persa, nuovo tentativo…','Warning':'Avviso','Error':'Errore',
+'Wi-Fi':'Wi-Fi','Guest network':'Rete ospiti',
+'The access points of this router.':'Gli access point di questo router.','This image was built without Wi-Fi support (use the Wi-Fi image).':'Questa immagine non include il supporto Wi-Fi (usa l\'immagine Wi-Fi).','No Wi-Fi card found.':'Nessuna scheda Wi-Fi trovata.',
+'Wi-Fi on':'Wi-Fi acceso','Country':'Paese','Two letters, e.g. IT. It decides the channels and power allowed.':'Due lettere, es. IT. Decide canali e potenza consentiti.','Two capital letters, e.g. IT':'Due lettere maiuscole, es. IT',
+'Band':'Banda','Faster, shorter range':'Più veloce, portata minore','Channel':'Canale','Automatic (quietest)':'Automatico (il più libero)','Channel width':'Larghezza del canale',
+'Home network':'Rete di casa','Network name (SSID)':'Nome della rete (SSID)','1 to 32 characters':'Da 1 a 32 caratteri','Security':'Sicurezza','WPA2 and WPA3 (recommended)':'WPA2 e WPA3 (consigliato)','WPA3 only':'Solo WPA3','WPA2 only':'Solo WPA2','Open, no password':'Aperta, senza password','8 to 63 characters, no accents':'Da 8 a 63 caratteri, senza accenti',
+'Guest Wi-Fi':'Wi-Fi ospiti','A second name for visitors: internet only, no access to your devices.':'Un secondo nome per chi viene a trovarti: solo internet, nessun accesso ai tuoi dispositivi.','Hide the network name':'Nascondi il nome della rete',
+'On':'Acceso','Starting…':'In avvio…','Checking the channel for radar':'Controllo radar sul canale','Choosing a channel':'Scelta del canale','Card not found':'Scheda non trovata','Not working, see System > Messages':'Non funziona, vedi Sistema > Messaggi','channel {n}':'canale {n}','{n} clients':'{n} client','Connected to Wi-Fi':'Connessi al Wi-Fi','Signal':'Segnale','Network':'Rete',
+'Visitors reach the internet, but not your devices or this page.':'Chi è ospite naviga su internet, ma non raggiunge i tuoi dispositivi né questa pagina.','Guest network on':'Rete ospiti attiva','Give it a Wi-Fi name on the Wi-Fi page, or cable ports below.':'Dalle un nome Wi-Fi nella pagina Wi-Fi, oppure delle porte via cavo qui sotto.','Keep guests from reaching each other':'Impedisci agli ospiti di vedersi tra loro',
+'Guest ports':'Porte ospiti','Ports that belong to guests instead of the local network.':'Porte riservate agli ospiti invece che alla rete locale.','Tagged guest ports (VLAN)':'Porte ospiti con tag (VLAN)','For a managed switch or access point: port.VLAN, e.g. eth2.20.':'Per uno switch o access point gestito: porta.VLAN, es. eth2.20.','It overlaps the local network':'Si sovrappone alla rete locale','Guests':'Ospiti','No guest is connected.':'Nessun ospite connesso.','{n} guests':'{n} ospiti',
 '{d} d {h} h':'{d} g {h} h','{h} h {m} min':'{h} h {m} min','{m} min':'{m} min','{s} s':'{s} s',
 };
 const LANGS={'':'Automatic',en:'English',it:'Italiano'};
@@ -375,11 +384,11 @@ async function api(method,path,body){
   if(r.status===401&&path!=='login'&&path!=='password'){showLogin();msg=t('Log in')}
   throw new ApiError(msg,r.status);
 }
-const FILES=['network','dhcp','firewall','system'];
+const FILES=['network','dhcp','firewall','system','wireless'];
 const conf={text:{},blocklist:''};
 async function loadConfig(){
   const got=await Promise.all([...FILES,'blocklist'].map(f=>api('GET','config/'+f)));
-  FILES.forEach((f,i)=>conf.text[f]=got[i]);conf.blocklist=got[4];
+  FILES.forEach((f,i)=>conf.text[f]=got[i]);conf.blocklist=got[FILES.length];
 }
 const doc=f=>new Uci(conf.text[f]);
 // Validate and save several files at once; only those that changed are sent.
@@ -456,8 +465,9 @@ function renderApply(){
 // ------------------------------------------------------------ shell & routing
 const ICONS={
   overview:'M3 12l9-8 9 8M5 10v10h14V10',devices:'M4 5h16v11H4zM2 20h20M9 16v4M15 16v4',internet:'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
-  lan:'M4 4h6v6H4zM14 14h6v6h-6zM7 10v4h10v0M17 14v-4',firewall:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',dns:'M4 6h16M4 12h16M4 18h10M18 16l3 3M21 16l-3 3',system:'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-1-3-2 .2-1.5-1.5L16.7 4l-3-1-1 2h-1.4l-1-2-3 1 .2 2L6 7.5 4 7.3 3 10.3l2 1v1.4l-2 1 1 3 2-.2L7.5 18l-.2 2 3 1 1-2h1.4l1 2 3-1-.2-2 1.5-1.5 2 .2 1-3-2-1z'};
-const PAGES=[['overview','Overview'],['devices','Devices'],['internet','Internet'],['lan','Local network'],['firewall','Firewall'],['dns','DNS & blocking'],['system','System']];
+  lan:'M4 4h6v6H4zM14 14h6v6h-6zM7 10v4h10v0M17 14v-4',  wifi:'M2 9a15 15 0 0120 0M5.5 12.5a10 10 0 0113 0M9 16a5 5 0 016 0M12 19.5v.01',guest:'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21v-1a6 6 0 0112 0v1M16 4a4 4 0 010 7M18 14.5a6 6 0 014 5.5v1',
+  firewall:'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',dns:'M4 6h16M4 12h16M4 18h10M18 16l3 3M21 16l-3 3',system:'M12 9a3 3 0 100 6 3 3 0 000-6zM19 12l2-1-1-3-2 .2-1.5-1.5L16.7 4l-3-1-1 2h-1.4l-1-2-3 1 .2 2L6 7.5 4 7.3 3 10.3l2 1v1.4l-2 1 1 3 2-.2L7.5 18l-.2 2 3 1 1-2h1.4l1 2 3-1-.2-2 1.5-1.5 2 .2 1-3-2-1z'};
+const PAGES=[['overview','Overview'],['devices','Devices'],['internet','Internet'],['lan','Local network'],['wifi','Wi-Fi'],['guest','Guest network'],['firewall','Firewall'],['dns','DNS & blocking'],['system','System']];
 let page='overview',pageApi={};
 function shell(){
   document.documentElement.lang=lang();
@@ -481,7 +491,7 @@ window.addEventListener('beforeunload',e=>{if(state.dirty){e.preventDefault();e.
 function renderPage(){
   pageApi={};
   const el=$('#page');fill(el,);
-  try{({overview,devices,internet,lan,firewall,dns,system})[page](el)}catch(e){el.append(h('div',{class:'note bad'},String(e.message||e)))}
+  try{({overview,devices,internet,lan,wifi,guest,firewall,dns,system})[page](el)}catch(e){el.append(h('div',{class:'note bad'},String(e.message||e)))}
   refreshPage();
 }
 function refreshPage(){
@@ -560,7 +570,9 @@ function overview(el){
     fill(devs,h('div',{class:'cardhead'},h('h3',{},t('Devices')),h('a',{href:'#devices',class:'small'},t('All devices'))),
       h('p',{class:'big num'},t('{n} connected',{n:online.length})),
       online.length?h('ul',{style:'margin:.5rem 0 0;padding-left:1.1rem'},online.slice(0,6).map(d=>h('li',{},d.name||h('span',{class:'dim'},t('unnamed')),' ',h('span',{class:'dim mono small'},d.ip))),online.length>6?h('li',{class:'dim'},'…'):null)
-      :h('p',{class:'dim'},t('No device has asked for an address yet.')));
+      :h('p',{class:'dim'},t('No device has asked for an address yet.')),
+      st.guest?h('p',{class:'dim'},h('a',{href:'#guest'},t('{n} guests',{n:st.guest.leases.length}))):null,
+      st.wifi.radios.map(r=>h('p',{},h('a',{href:'#wifi'},'Wi-Fi'),' ',radioState(r),' ',h('span',{class:'dim small'},t('{n} clients',{n:r.stations.length})))));
     const used=st.mem_total_kb-st.mem_free_kb,q=st.dns_hits+st.dns_misses;
     const meter=(a,b)=>h('div',{class:'meter','aria-hidden':'true'},h('i',{style:'width:'+Math.min(100,b?100*a/b:0).toFixed(1)+'%'}));
     fill(router,h('h3',{},t('Router')),h('dl',{class:'kv'},
@@ -570,7 +582,7 @@ function overview(el){
       h('dt',{},t('DNS cache')),h('dd',{},q?t('{p}% answered from cache',{p:Math.round(100*st.dns_hits/q)}):t('no queries yet')),
       h('dt',{},t('Software')),h('dd',{},'ArcGate '+st.version+' · Linux '+st.kernel)));
     fill(ports,h('h3',{},t('Ports')),h('div',{class:'ports'},st.interfaces.map(i=>h('div',{class:'port'},
-      h('b',{class:'mono'},i.name),h('span',{class:'badge'+(i.role==='wan'?' wan':'')},i.role?t(i.role.toUpperCase()):t('unused')),' ',
+      h('b',{class:'mono'},i.name),h('span',{class:'badge'+(i.role==='wan'?' wan':'')},i.role==='guest'?t('Guests'):i.role?t(i.role.toUpperCase()):t('unused')),' ',
       h('span',{class:'small '+(i.up?'':'dim')},i.up?(i.speed>0?(i.speed>=1000?i.speed/1000+' Gbit/s':i.speed+' Mbit/s'):t('link up')):t('no cable'))))));
     chart.update(state.history);
   };
@@ -805,6 +817,145 @@ function lan(el){
       return{network:x.toString(),dhcp:y.toString(),firewall:z.toString()};
     };
   },bad=>pageApi.save(bad));
+}
+
+// ------------------------------------------------------------ Wi-Fi
+function radioState(r){
+  const S={enabled:['good','On'],dfs:['warn','Checking the channel for radar'],acs:['warn','Choosing a channel'],missing:['bad','Card not found'],down:['bad','Not working, see System > Messages'],disabled:['bad','Not working, see System > Messages']};
+  const[k,l]=S[r.state]||['warn','Starting…'];
+  return h('span',{class:'state '+k},t(l)+(r.state==='enabled'?' · '+t('channel {n}',{n:r.channel}):''));
+}
+const off=s=>['1','on','true','yes','enabled'].includes(s?.get('disabled')||'');
+const CH={'2g':[1,2,3,4,5,6,7,8,9,10,11,12,13],'5g':[36,40,44,48,149,153,157,161]};
+const MODES={'2g':[['HT20','20 MHz'],['HT40','40 MHz']],'5g':[['VHT80','80 MHz'],['VHT40','40 MHz'],['VHT20','20 MHz']]};
+// The guest network, made with sensible values if there is none.
+function ensureGuest(net,dhcp){
+  let g=net.named('interface','guest');
+  if(!g){
+    const lc=lanCfg(),ip=['192.168.50.1','192.168.150.1','10.50.0.1'].find(a=>!inNet(a,netOf(lc.ip,Math.min(24,lc.p)),Math.min(24,lc.p)));
+    g=net.add('interface','guest').set('proto','static').set('ipaddr',ip).set('netmask','255.255.255.0');
+  }
+  g.set('disabled',null);
+  if(!dhcp.named('dhcp','guest'))dhcp.add('dhcp','guest').set('start','100').set('limit','150').set('leasetime','2h');
+  return g;
+}
+function passField(value){
+  const i=h('input',{type:'password',value,autocomplete:'off',spellcheck:false}),c=h('input',{type:'checkbox'});
+  c.addEventListener('input',e=>{e.stopPropagation();i.type=c.checked?'text':'password'});c.addEventListener('change',e=>e.stopPropagation());
+  return[h('div',{},field(t('Password'),i,t('8 to 63 characters, no accents')),h('label',{class:'small'},c,' ',t('Show password'))),i];
+}
+function wlanFields(sec,ssid){
+  const name=h('input',{value:sec?.get('ssid')||ssid,spellcheck:false}),enc=sec?.get('encryption')||'sae-mixed';
+  const sel=h('select',{},[['sae-mixed','WPA2 and WPA3 (recommended)'],['sae','WPA3 only'],['psk2','WPA2 only'],['none','Open, no password']].map(([v,l])=>h('option',{value:v,selected:v===enc},t(l))));
+  const[keyBox,key]=passField(sec?.get('key')||''),[hideL,hide]=sw(t('Hide the network name'),null,['1','on','true','yes','enabled'].includes(sec?.get('hidden')||''));
+  const upd=()=>keyBox.hidden=sel.value==='none';sel.addEventListener('change',upd);upd();
+  return{el:h('div',{class:'form'},h('div',{class:'cols'},field(t('Network name (SSID)'),name),field(t('Security'),sel)),keyBox,hideL),
+    store(s,bad){
+      const n=new TextEncoder().encode(name.value).length;if(n<1||n>32||/[\x00-\x1f\x7f]/.test(name.value))bad(name,t('1 to 32 characters'));
+      if(sel.value!=='none'&&!/^[\x20-\x7e]{8,63}$/.test(key.value))bad(key,t('8 to 63 characters, no accents'));
+      s.set('ssid',name.value).set('encryption',sel.value).set('key',sel.value==='none'?null:key.value).set('hidden',hide.checked?'1':null).set('disabled',null);
+    }};
+}
+function wifi(el){
+  el.append(head(t('Wi-Fi'),t('The access points of this router.')));
+  const st=state.status;
+  if(!st){pageApi.live=()=>renderPage();return}
+  if(!st.wifi.supported||!st.wifi.phys.length){el.append(h('p',{class:'note'},st.wifi.supported?t('No Wi-Fi card found.'):t('This image was built without Wi-Fi support (use the Wi-Fi image).')));return}
+  const box=h('div'),stations=h('section',{class:'card',style:'margin-top:1rem'}),states={};
+  el.append(box,stations);
+  formPage(box,f=>{
+    const w=doc('wireless'),host=st.hostname,devs=w.all('wifi-device');
+    const phyOf=(d,i)=>d.get('phy')||'phy'+i;
+    const edits=st.wifi.phys.map(({phy,driver})=>{
+      const d=devs.find((d,i)=>phyOf(d,i)===phy),nets=d?w.all('wifi-iface').filter(s=>s.get('device')===d.name):[];
+      const home=nets.find(s=>s.get('network')!=='guest'),gst=nets.find(s=>s.get('network')==='guest');
+      const[onL,on]=sw(t('Wi-Fi on'),null,!!d&&!off(d)&&nets.some(s=>!off(s)));
+      const country=h('input',{value:d?.get('country')||(lang()==='it'?'IT':''),maxlength:2,style:'text-transform:uppercase'});
+      let band=d?.get('band')||'5g';
+      const ch=h('select'),mode=h('select');
+      const fillCh=(c,m)=>{const l=[...CH[band]];if(c&&c!=='auto'&&!l.includes(+c))l.push(+c);
+        fill(ch,h('option',{value:'auto',selected:c==='auto'},t('Automatic (quietest)')),l.map(n=>h('option',{value:n,selected:String(n)===c},n)));
+        fill(mode,MODES[band].map(([v,l])=>h('option',{value:v,selected:v===m},l)))};
+      fillCh(d?.get('channel')||(d?'auto':'36'),d?.get('htmode'));
+      const hf=wlanFields(home,host),gf=wlanFields(gst,host+'-guest');
+      const[homeL,homeOn]=sw(t('Home network'),null,!home||!off(home)),[gL,gOn]=sw(t('Guest Wi-Fi'),t('A second name for visitors: internet only, no access to your devices.'),!!gst&&!off(gst));
+      const body=h('div',{class:'form'},h('div',{class:'cols'},field(t('Country'),country,t('Two letters, e.g. IT. It decides the channels and power allowed.')),
+          h('fieldset',{},h('legend',{},t('Band')),seg('band-'+phy,[['5g','5 GHz'],['2g','2.4 GHz']],band,v=>{band=v;fillCh('auto')}))),
+        h('div',{class:'cols'},field(t('Channel'),ch),field(t('Channel width'),mode)),homeL,hf.el,gL,gf.el);
+      const upd=()=>{body.hidden=!on.checked;hf.el.hidden=!homeOn.checked;gf.el.hidden=!gOn.checked};
+      for(const i of[on,homeOn,gOn])i.addEventListener('change',upd);upd();
+      f.append(h('section',{class:'card'},h('div',{class:'cardhead'},h('h3',{},phy+(driver?' · '+driver:'')),states[phy]=h('span')),h('div',{class:'form'},onL,body)));
+      return{phy,on,save(x,bad){
+        const all=x.all('wifi-device');let s=all.find((d,i)=>phyOf(d,i)===phy);
+        if(!on.checked){if(s)s.set('disabled','1');return false}
+        if(!s){let n='radio'+phy.replace(/\D/g,'');while(x.named('wifi-device',n))n+='x';s=x.add('wifi-device',n).set('phy',phy)}
+        const c=country.value.trim().toUpperCase();if(!/^[A-Z]{2}$/.test(c))bad(country,t('Two capital letters, e.g. IT'));
+        s.set('disabled',null).set('country',c).set('band',band).set('channel',ch.value).set('htmode',mode.value);
+        const put=(isOn,isGuest,fields)=>{
+          let i=x.all('wifi-iface').find(q=>q.get('device')===s.name&&(q.get('network')==='guest')===isGuest);
+          if(!isOn){if(i)i.set('disabled','1');return}
+          i??=x.add('wifi-iface').set('device',s.name).set('network',isGuest?'guest':'lan');fields.store(i,bad)};
+        put(homeOn.checked,false,hf);put(gOn.checked,true,gf);
+        return gOn.checked;
+      }};
+    });
+    pageApi.save=bad=>{
+      const x=doc('wireless'),files={};
+      if(edits.map(e=>e.save(x,bad)).some(Boolean)){const n=doc('network'),d=doc('dhcp');ensureGuest(n,d);files.network=n.toString();files.dhcp=d.toString()}
+      files.wireless=x.toString();return files;
+    };
+  },bad=>pageApi.save(bad));
+  pageApi.live=st=>{
+    for(const p in states){const r=st.wifi.radios.find(r=>r.phy===p);fill(states[p],r?radioState(r):h('span',{class:'state off'},t('Off')))}
+    const all=st.wifi.radios.flatMap(r=>r.stations);stations.hidden=!all.length;
+    const nm=m=>[...st.leases,...(st.guest?st.guest.leases:[])].find(l=>l.mac===m)?.name||t('unnamed');
+    fill(stations,h('h3',{},t('Connected to Wi-Fi')),h('table',{class:'cards'},h('thead',{},h('tr',{},['Name','Network','Signal','MAC address'].map(x=>h('th',{},t(x))))),
+      h('tbody',{},all.map(s=>h('tr',{},h('td',{},nm(s.mac)),h('td',{},s.ssid),h('td',{class:'num'},s.signal+' dBm'),h('td',{class:'mono small'},s.mac))))));
+  };
+}
+
+// ------------------------------------------------------------ guest network
+function guest(el){
+  el.append(head(t('Guest network'),t('Visitors reach the internet, but not your devices or this page.')));
+  const st=state.status,box=h('section',{class:'card'}),list=h('section',{class:'card'});el.append(box,list);
+  formPage(box,f=>{
+    const net=doc('network'),g=net.named('interface','guest'),wnic=splitDev(net,net.named('interface','wan')?.get('device')||'eth1').nic;
+    const[onL,on]=sw(t('Guest network on'),t('Give it a Wi-Fi name on the Wi-Fi page, or cable ports below.'),!!g&&!off(g));
+    const tmp=g||ensureGuest(doc('network'),doc('dhcp'));
+    const ip=h('input',{value:tmp.get('ipaddr'),class:'mono',inputmode:'decimal'}),p0=mask2p(tmp.get('netmask'))||24;
+    const nm=h('select',{},MASKS.map(p=>h('option',{value:p,selected:p===p0},n2ip(pmask(p))+'  (/'+p+')')));
+    const[isoL,iso]=sw(t('Keep guests from reaching each other'),null,!['0','off','false','no','disabled'].includes(g?.get('isolate')||'1'));
+    const nics=(st?st.interfaces:[]).map(i=>i.name).filter(n=>n!==wnic),cur=g?g.list('ports'):[];
+    const checks=nics.map(n=>[n,h('input',{type:'checkbox',value:n,checked:cur.includes(n)})]);
+    const tagged=h('input',{value:cur.filter(p=>!nics.includes(p)).join(' '),class:'mono',spellcheck:false,autocomplete:'off',placeholder:'eth2.20'});
+    const body=h('div',{class:'form'},h('div',{class:'cols'},field(t('Router address'),ip),field(t('Subnet mask'),nm)),isoL,
+      h('fieldset',{},h('legend',{},t('Guest ports')),h('div',{class:'chips',style:'gap:1rem'},checks.map(([n,c])=>h('label',{},c,' ',h('span',{class:'mono'},n)))),h('p',{class:'hint'},t('Ports that belong to guests instead of the local network.'))),
+      field(t('Tagged guest ports (VLAN)'),tagged,t('For a managed switch or access point: port.VLAN, e.g. eth2.20.')));
+    const upd=()=>body.hidden=!on.checked;on.addEventListener('change',upd);upd();
+    f.append(onL,body);
+    pageApi.save=bad=>{
+      const x=doc('network'),d=doc('dhcp'),w=doc('wireless');
+      if(!on.checked){
+        x.named('interface','guest')?.set('disabled','1');
+        // Names on a network that is off cannot stay on the air.
+        for(const s of w.all('wifi-iface'))if(s.get('network')==='guest')s.set('disabled','1');
+        return{network:x.toString(),wireless:w.toString()};
+      }
+      const s=ensureGuest(x,d),v=ip.value.trim(),p=+nm.value,lc=lanCfg();
+      if(!isIP(v)||ip2n(v)===netOf(v,p)||ip2n(v)===netOf(v,p)+2**(32-p)-1)bad(ip,t('Not a valid address'));
+      else if(netOf(v,Math.min(p,lc.p))===netOf(lc.ip,Math.min(p,lc.p)))bad(ip,t('It overlaps the local network'));
+      const extra=tagged.value.split(/[\s,]+/).filter(Boolean);
+      if(extra.some(q=>{const m=/^[\w-]+\.(\d+)$/.exec(q);return!(m&&isVid(m[1]))&&!cur.includes(q)}))bad(tagged,t('Write each one as port.VLAN, e.g. eth2.10'));
+      const ports=[...checks.filter(([,c])=>c.checked).map(([n])=>n),...extra];
+      s.set('ipaddr',v).set('netmask',n2ip(pmask(p))).set('isolate',iso.checked?null:'0').set('ports',ports);
+      const l=x.named('interface','lan');if(l.list('ports').length)l.set('ports',l.list('ports').filter(q=>!ports.includes(q)));
+      return{network:x.toString(),dhcp:d.toString()};
+    };
+  },bad=>pageApi.save(bad));
+  pageApi.live=st=>{
+    list.hidden=!st.guest;if(!st.guest)return;
+    fill(list,h('h3',{},t('Guests')),st.guest.leases.length?h('table',{class:'cards'},h('tbody',{},st.guest.leases.map(l=>h('tr',{},h('td',{},l.name||t('unnamed')),h('td',{class:'mono'},l.ip),h('td',{class:'mono small'},l.mac),h('td',{class:'dim small'},t('lease ends in {t}',{t:dur(l.left)})))))):h('p',{class:'empty'},t('No guest is connected.')));
+  };
 }
 
 // ------------------------------------------------------------ firewall

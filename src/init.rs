@@ -10,7 +10,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 const WHO: &str = "init";
-pub const SERVICES: [&str; 7] = ["netd", "dhcpd", "dnsd", "httpd", "timed", SCREEN, SERIAL];
+pub const SERVICES: [&str; 8] = ["netd", "dhcpd", "dnsd", "httpd", "timed", "wlan", SCREEN, SERIAL];
 /// Interactive sessions; they survive an `apply`.
 const SCREEN: &str = "screen";
 const SERIAL: &str = "serial";
@@ -78,7 +78,7 @@ fn mount_data() {
     let strict = libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC;
     let diskless = fs::read_to_string("/proc/cmdline").unwrap_or_default().contains("arcgate.diskless");
     // USB and NVMe disks are probed asynchronously and can take a moment.
-    let deadline = Instant::now() + Duration::from_secs(if diskless { 0 } else { 5 });
+    let deadline = Instant::now() + Duration::from_secs(if diskless { 0 } else { 10 });
     loop {
         if let Some(dev) = data_partition() {
             match sys::mount(&dev, sys::DATA, "ext4", strict | libc::MS_NOATIME, "") {

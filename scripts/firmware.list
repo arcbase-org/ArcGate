@@ -1,0 +1,13 @@
+# Firmware for the drivers in kernel/wifi.config, from Ubuntu's packages
+# linux-firmware-*. The files keep their vendors' licences, see
+# /usr/share/doc/linux-firmware-* and the packages' copyright files.
+ath10k/QCA988X/hw2.0/board.bin
+ath10k/QCA988X/hw2.0/firmware-5.bin
+mediatek/mt7915_rom_patch.bin
+mediatek/mt7915_wa.bin
+mediatek/mt7915_wm.bin
+mediatek/mt7915_eeprom.bin
+mediatek/WIFI_RAM_CODE_MT7961_1.bin
+mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin
+regulatory.db
+regulatory.db.p7s

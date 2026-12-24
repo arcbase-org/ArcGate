@@ -246,7 +246,7 @@ impl Batch {
 /// Replace the ruleset. `fast_devs` are the NICs whose established flows skip
 /// the normal forwarding path; empty disables offload.
 pub fn apply(c: &Config, fast_devs: &[String]) -> io::Result<()> {
-    let (lan, wan) = (sys::BRIDGE, c.wan_iface());
+    let (lan, guest, wan) = (sys::BRIDGE, sys::GUEST_BRIDGE, c.wan_iface());
     let mut b = Batch::new();
     // add + delete + add: "flush if present" without failing when absent.
     b.msg(NEWTABLE, CREATE, |m| _ = m.str(1, TABLE));
@@ -279,12 +279,22 @@ pub fn apply(c: &Config, fast_devs: &[String]) -> io::Result<()> {
     // Nothing legitimate arrives on the WAN with a LAN source address.
     for chain in ["input", "forward"] {
         b.rule(chain, |e| e.iif(wan).src_in(c.lan_net(), c.lan_prefix).drop());
+        if let Some(g) = &c.guest {
+            b.rule(chain, |e| e.iif(wan).src_in((u32::from(g.ip) & mask(g.prefix)).into(), g.prefix).drop());
+        }
     }
 
     b.rule("input", |e| e.ct_any(CT_STATE, CT_EST_REL).accept());
     b.rule("input", |e| e.ct_any(CT_STATE, CT_INVALID).drop());
     b.rule("input", |e| e.iif("lo").accept());
     b.rule("input", |e| e.iif(lan).accept());
+    if c.guest.is_some() {
+        // Addresses, names and ping; not the web interface.
+        for (p, port) in [(17, 53), (6, 53), (17, 67)] {
+            b.rule("input", |e| e.iif(guest).l4proto(p).dport((port, port)).accept());
+        }
+        b.rule("input", |e| e.iif(guest).l4proto(1).payload(TRANSPORT, 0, 1).cmp(EQ, &[8]).limit_per_second(10).accept());
+    }
     if c.wan_ping {
         b.rule("input", |e| e.iif(wan).l4proto(1).payload(TRANSPORT, 0, 1).cmp(EQ, &[8]).limit_per_second(10).accept());
     }
@@ -308,6 +318,10 @@ pub fn apply(c: &Config, fast_devs: &[String]) -> io::Result<()> {
     b.rule("forward", |e| e.ct_any(CT_STATE, CT_EST_REL).accept());
     b.rule("forward", |e| e.ct_any(CT_STATE, CT_INVALID).drop());
     b.rule("forward", |e| e.iif(lan).oif(wan).accept());
+    if c.guest.is_some() {
+        // The only way out of the guest network.
+        b.rule("forward", |e| e.iif(guest).oif(wan).accept());
+    }
     b.rule("forward", |e| e.iif(wan).oif(lan).ct_any(CT_STATUS, IPS_DST_NAT).accept());
 
     b.rule("postrouting", |e| e.oif(wan).masquerade());
@@ -327,7 +341,8 @@ mod tests {
                   config redirect\noption proto tcp\noption src_dport 8443\noption dest_ip 192.168.1.10\noption dest_port 443\n\
                   config redirect\noption src_dport 6000-6010\noption dest_ip 192.168.1.11\n";
         let net = "config interface lan\noption ipaddr 192.168.1.1\noption netmask 255.255.255.0\n\
-                   config interface wan\noption device eth1.835\noption proto pppoe\n";
+                   config interface wan\noption device eth1.835\noption proto pppoe\n\
+                   config interface guest\noption ipaddr 192.168.50.1\noption netmask 255.255.255.0\n";
         let c = Config::load("/nonexistent", &[("firewall", fw), ("network", net)]).unwrap();
         apply(&c, &[]).unwrap();
         apply(&c, &[]).unwrap(); // replacing must work too
@@ -338,6 +353,7 @@ mod tests {
         assert_eq!(text.matches("policy drop").count(), 2);
         assert!(text.contains("dnat to 192.168.1.10:443"));
         assert!(text.contains("masquerade"));
+        assert!(text.contains("iifname \"br-guest\" oifname \"ppp0\" accept") && !text.contains("iifname \"br-guest\" oifname \"br-lan\""));
         assert!(text.contains("oifname \"ppp0\" masquerade"), "NAT goes out of the PPP link");
         assert!(text.contains("tcp option maxseg size > 1452") && text.contains("tcp option maxseg size set 1452"));
     }

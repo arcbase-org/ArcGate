@@ -2,21 +2,30 @@
 # Build the kernel with the userspace binary embedded: the result is one EFI
 # executable that contains the entire operating system.
 #   KERNEL_SRC  unpacked Linux source tree (default: Ubuntu's linux-source package)
-#   VARIANT     also merge kernel/$VARIANT.config; output build/arcgate-$VARIANT.efi
+#   VARIANT     fragments to merge on top, in order: names (serial, wifi) from
+#               kernel/, or paths of .config files. With wifi, hostapd and the
+#               firmware are added to the root filesystem.
+#   NAME        output build/arcgate-$NAME.efi (default: the names in VARIANT)
 #   CONSOLE     serial port the kernel console uses (default ttyS0)
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
 bin=${1:-target/x86_64-unknown-linux-gnu/release/arcgate}
-variant=${VARIANT:-}
-suffix=${variant:+-$variant}
 console=${CONSOLE:-ttyS0}
 case $console in ttyS[0-9] | ttyS[0-9][0-9]) ;; *) echo "CONSOLE must look like ttyS1" >&2; exit 1 ;; esac
 fragments=kernel/arcgate_x86_64.config
-if [ -n "$variant" ]; then
-	[ -f "kernel/$variant.config" ] || { echo "no kernel/$variant.config" >&2; exit 1; }
-	fragments="$fragments kernel/$variant.config"
-fi
+suffix=
+wifi=
+for v in ${VARIANT:-}; do
+	case $v in
+	*/*) f=$v ;;
+	*) f=kernel/$v.config suffix=$suffix-$v ;;
+	esac
+	[ -f "$f" ] || { echo "no $f" >&2; exit 1; }
+	[ "$v" != wifi ] || wifi=1
+	fragments="$fragments $f"
+done
+[ -z "${NAME:-}" ] || suffix=-$NAME
 src=${KERNEL_SRC:-}
 if [ -z "$src" ]; then
 	tar=$(ls /usr/src/linux-source-*/linux-source-*.tar.bz2 /usr/src/linux-source-*.tar.bz2 2>/dev/null | head -n1)
@@ -27,7 +36,7 @@ fi
 out=$root/build/kernel$suffix
 mkdir -p "$out"
 
-# Contents of the root filesystem. Everything else is created at boot.
+# Contents of the root filesystem (/init is all there is without Wi-Fi). Everything else is created at boot.
 cat > "$out/initramfs.list" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -37,6 +46,18 @@ dir /run 0755 0 0
 dir /data 0755 0 0
 file /init $root/$bin 0755 0 0
 EOF
+if [ -n "$wifi" ]; then
+	[ -x build/hostapd ] || ./scripts/build-hostapd.sh
+	./scripts/collect-firmware.sh
+	{
+		echo "file /hostapd $root/build/hostapd 0755 0 0"
+		echo "dir /lib 0755 0 0"
+		cd build
+		find firmware -type d | sort | sed 's|.*|dir /lib/& 0755 0 0|'
+		find firmware -type f | sort | sed "s|.*|file /lib/& $root/build/& 0644 0 0|"
+		cd ..
+	} >> "$out/initramfs.list"
+fi
 
 mk() { make -s -C "$src" O="$out" ARCH=x86_64 "$@"; }
 mk tinyconfig

@@ -12,6 +12,7 @@ pub const RUN: &str = "/run/arcgate";
 pub const DATA: &str = "/data";
 pub const CONF: &str = "/data/config";
 pub const BRIDGE: &str = "br-lan";
+pub const GUEST_BRIDGE: &str = "br-guest";
 
 pub const ERR: u8 = 3;
 pub const WARN: u8 = 4;
@@ -247,6 +248,8 @@ pub fn physical_nics() -> Vec<String> {
         .into_iter()
         .flatten()
         .flatten()
+        // Wi-Fi interfaces are Ethernet-like too, but hostapd manages those.
+        .filter(|e| !e.path().join("phy80211").exists())
         .filter(|e| e.path().join("device").exists() && read_trim(e.path().join("type")).as_deref() == Some("1"))
         .filter_map(|e| e.file_name().into_string().ok())
         .collect();

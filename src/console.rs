@@ -3,7 +3,7 @@
 use crate::config::{fmt_mac, Config, FILES};
 use crate::uci::{Doc, Value};
 use crate::wan::WanState;
-use crate::{dhcpd, http, monitor, sys};
+use crate::{dhcpd, http, monitor, sys, wlan};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::os::fd::AsRawFd;
@@ -15,13 +15,14 @@ follow                           print log messages as they arrive (any key stop
 dmesg                            the whole kernel log
 leases                           DHCP leases
 connections                      tracked connections ([OFFLOAD] = fast path)
-show [file]                      configuration (network dhcp firewall system)
+show [file]                      configuration (network dhcp firewall system wireless)
 set file.section.option=value    change an option, e.g. network.lan.ipaddr=10.0.0.1
 add_list file.section.option=v   append to a list
 delete file.section[.option]     remove an option or a section
 apply                            restart services with the saved configuration
 log                              service messages
 passwd <password>                set the web password
+install [disk]                   copy the running system to another disk
 factory-reset                    delete configuration, leases and password, then reboot
 reboot | poweroff
 Sections are named (network.wan) or positional (firewall.@redirect[0]).";
@@ -89,6 +90,12 @@ fn status() {
     let num = |p: &str| sys::read_trim(p).unwrap_or_default();
     println!("{} | arcgate {} | up {}h{:02}m{:02}s", c.hostname, env!("CARGO_PKG_VERSION"), up / 3600, up / 60 % 60, up % 60);
     println!("lan   {}/{}  http://{}/", c.lan_ip, c.lan_prefix, c.lan_ip);
+    if let Some(g) = &c.guest {
+        println!("guest {}/{}  leases {}", g.ip, g.prefix, dhcpd::active_guests().len());
+    }
+    for r in wlan::states(&c) {
+        println!("wifi  {} ({}) {}  channel {}  clients {}  [{}]", r.name, r.phy, r.state, r.channel, r.stations.len(), r.ssids.join(", "));
+    }
     match w.ip {
         Some(ip) => println!("wan   {ip}/{} via {}  dns {:?}", w.prefix, w.gateway.map(|g| g.to_string()).unwrap_or_default(), w.dns),
         None => println!("wan   down  {}", sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default()),
@@ -112,7 +119,7 @@ fn factory_reset() -> R {
     for (n, _) in FILES {
         let _ = fs::remove_file(format!("{}/{n}", sys::CONF));
     }
-    for f in [&format!("{}/blocklist", sys::CONF), "/data/leases", "/data/auth"] {
+    for f in [&format!("{}/blocklist", sys::CONF), "/data/leases", "/data/leases-guest", "/data/auth"] {
         let _ = fs::remove_file(f);
     }
     sys::kill(1, libc::SIGTERM).map_err(text)
@@ -125,8 +132,10 @@ fn command(line: &str) -> R {
         "help" | "?" => println!("{HELP}"),
         "status" => status(),
         "leases" => {
-            for l in dhcpd::active() {
-                println!("{:15} {} {:>6}s {}", l.ip, fmt_mac(&l.mac), l.expires - sys::uptime(), l.name);
+            for (net, leases) in [("", dhcpd::active()), ("  (guest)", dhcpd::active_guests())] {
+                for l in leases {
+                    println!("{:15} {} {:>6}s {}{net}", l.ip, fmt_mac(&l.mac), l.expires - sys::uptime(), l.name);
+                }
             }
         }
         "connections" => print!("{}", fs::read_to_string("/proc/net/nf_conntrack").map_err(text)?),
@@ -145,6 +154,7 @@ fn command(line: &str) -> R {
         "dmesg" => monitor::dmesg().map_err(text)?,
         "passwd" if arg.len() >= 8 => http::set_password(arg).map_err(text)?,
         "passwd" => return Err("use at least 8 characters".into()),
+        "install" => crate::install::run(arg)?,
         "factory-reset" if arg == "yes" => factory_reset()?,
         "factory-reset" => println!("this erases all settings; type 'factory-reset yes' to confirm"),
         "reboot" => sys::kill(1, libc::SIGTERM).map_err(text)?,
