@@ -564,6 +564,9 @@ impl Monitor {
                 format!("guest {} {}/{}  leases {}", sys::GUEST_BRIDGE, g.ip, g.prefix, dhcpd::active_guests().len()),
             ));
         }
+        if let Some((p, l)) = crate::ip6::State::read().prefix {
+            v.push(line(Style::Plain, format!("ipv6 {p}/{l} for the local networks")));
+        }
         for r in crate::wlan::states(c) {
             let style = if r.state == "enabled" { Style::Plain } else { Style::Warn };
             v.push(line(

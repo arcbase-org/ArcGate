@@ -46,6 +46,7 @@ const LCP: u16 = 0xc021;
 const PAP: u16 = 0xc023;
 const CHAP: u16 = 0xc223;
 const IPCP: u16 = 0x8021;
+const IPV6CP: u16 = 0x8057;
 const CONF_REQ: u8 = 1;
 const CONF_ACK: u8 = 2;
 const CONF_NAK: u8 = 3;
@@ -221,6 +222,35 @@ fn lcp_request(data: &[u8], naks: &mut u8) -> (Answer, Option<u16>, Auth) {
     (a, mru, auth)
 }
 
+fn interface_id() -> [u8; 8] {
+    let mut id = sys::random::<8>();
+    id[0] &= !2; // not globally unique
+    id[7] |= 1; // never zero
+    id
+}
+
+/// The peer's IPV6CP request: its interface identifier must differ from ours.
+fn ipv6cp_request(data: &[u8], ours: &[u8; 8]) -> Answer {
+    let Some(opts) = options(data) else { return Answer::Rej(data.to_vec()) };
+    let (mut rej, mut nak) = (vec![], vec![]);
+    for (t, v) in opts {
+        match (t, v.len()) {
+            (1, 8) if v == [0; 8] || v == ours => {
+                let mut other = *ours;
+                other[7] ^= 0xfe;
+                opt(&mut nak, 1, &other);
+            }
+            (1, 8) => {}
+            _ => opt(&mut rej, t, v),
+        }
+    }
+    match (rej.is_empty(), nak.is_empty()) {
+        (false, _) => Answer::Rej(rej),
+        (_, false) => Answer::Nak(nak),
+        _ => Answer::Ack,
+    }
+}
+
 /// The peer's IPCP request: we only take its address.
 fn ipcp_request(data: &[u8]) -> (Answer, Option<Ipv4Addr>) {
     let Some(opts) = options(data) else { return (Answer::Rej(data.to_vec()), None) };
@@ -357,6 +387,13 @@ pub struct Client {
     ip: Ipv4Addr,
     dns: [Option<Ipv4Addr>; 2],
     peer_ip: Ipv4Addr,
+    // IPv6, negotiated beside IPv4: only interface identifiers.
+    ip6cp: Neg,
+    ifid: [u8; 8],
+    want_v6: bool,
+    /// Whether to speak it: configured, and not refused by the server.
+    v6: bool,
+    v6_up: bool,
 }
 
 fn status(s: &str) {
@@ -381,7 +418,7 @@ pub fn close_stale_session() {
 }
 
 impl Client {
-    pub fn new(dev: &str, s: Settings) -> io::Result<Self> {
+    pub fn new(dev: &str, s: Settings, ipv6: bool) -> io::Result<Self> {
         let index = ifindex(dev)?;
         let disc = sys::ether_socket(index, ETH_P_PPP_DISC)?;
         let c = Client {
@@ -412,6 +449,11 @@ impl Client {
             ip: Ipv4Addr::UNSPECIFIED,
             dns: [None; 2],
             peer_ip: Ipv4Addr::UNSPECIFIED,
+            ip6cp: Neg::default(),
+            ifid: interface_id(),
+            want_v6: ipv6,
+            v6: false,
+            v6_up: false,
         };
         status("searching");
         Ok(c)
@@ -469,6 +511,7 @@ impl Client {
         if self.sid != 0 {
             self.send_disc(self.ac, &Disc::new(PADT, self.sid));
         }
+        self.v6_up = false;
         self.k = None; // closing the unit removes ppp0, its address and route
         let _ = fs::remove_file(SESSION_FILE);
         if WanState::read().ip.is_some() {
@@ -533,6 +576,9 @@ impl Client {
             Phase::Up if self.echo_lost >= ECHO_LOST => self.restart("the server stopped answering", Duration::from_secs(2)),
             Phase::Up => {
                 self.echo_lost += 1;
+                if !self.ip6cp.ack_rcvd {
+                    self.ipv6cp_request();
+                }
                 let id = self.next_id();
                 self.send(LCP, ECHO_REQ, id, &self.magic.to_be_bytes());
                 self.after(ECHO_EVERY);
@@ -648,6 +694,7 @@ impl Client {
                     return self.restart("the server refused the session", Duration::from_secs(10));
                 }
                 self.sid = d.sid;
+                self.v6 = self.want_v6;
                 match Kernel::open(&self.dev, d.sid, from, 1500) {
                     Ok(k) => self.k = Some(k),
                     Err(e) => return self.restart(&format!("kernel PPPoE: {e}"), Duration::from_secs(10)),
@@ -658,6 +705,8 @@ impl Client {
                 self.peer_mru = 1492;
                 self.lcp = Neg::default();
                 self.ipcp = Neg::default();
+                self.ip6cp = Neg::default();
+                self.v6_up = false;
                 (self.ip, self.dns, self.peer_ip) = (Ipv4Addr::UNSPECIFIED, [Some(Ipv4Addr::UNSPECIFIED); 2], Ipv4Addr::UNSPECIFIED);
                 self.phase = Phase::Link;
                 self.lcp_request();
@@ -700,6 +749,7 @@ impl Client {
                 _ => {}
             },
             IPCP if matches!(self.phase, Phase::Auth | Phase::Network | Phase::Up) => self.ipcp(code, id, data, c, rt)?,
+            IPV6CP if self.v6 && matches!(self.phase, Phase::Auth | Phase::Network | Phase::Up) => self.ipv6cp(code, id, data, rt)?,
             PAP | CHAP | IPCP => {}
             // IPv6CP, CCP and the like: tell the peer we do not speak them.
             _ if self.phase as u8 >= Phase::Auth as u8 => {
@@ -769,6 +819,10 @@ impl Client {
             PROTO_REJ if data.starts_with(&IPCP.to_be_bytes()) => {
                 self.restart("the server does not offer IPv4", Duration::from_secs(30));
             }
+            PROTO_REJ if data.starts_with(&IPV6CP.to_be_bytes()) => {
+                sys::log(WHO, sys::INFO, "the server does not offer IPv6");
+                self.v6 = false;
+            }
             CONF_ACK | CONF_NAK | CONF_REJ | TERM_ACK | CODE_REJ | PROTO_REJ | ECHO_REQ | DISCARD => {}
             _ => {
                 let mut d = vec![code, id];
@@ -800,8 +854,65 @@ impl Client {
 
     fn authenticated(&mut self) {
         self.phase = Phase::Network;
+        self.ipv6cp_request();
         self.ipcp_request();
         self.after(RESEND);
+    }
+
+    fn ipv6cp_request(&mut self) {
+        if !self.v6 || self.v6_up || self.ip6cp.tries >= MAX_CONFIGURE {
+            return;
+        }
+        let mut o = vec![];
+        opt(&mut o, 1, &self.ifid);
+        self.ip6cp.id = self.next_id();
+        self.ip6cp.tries += 1;
+        self.send(IPV6CP, CONF_REQ, self.ip6cp.id, &o);
+    }
+
+    fn ipv6cp(&mut self, code: u8, id: u8, data: &[u8], rt: &Rtnl) -> io::Result<()> {
+        match code {
+            CONF_REQ => {
+                let a = ipv6cp_request(data, &self.ifid);
+                let reply = match &a {
+                    Answer::Ack => data.to_vec(),
+                    Answer::Nak(d) | Answer::Rej(d) => d.clone(),
+                };
+                self.send(IPV6CP, a.code(), id, &reply);
+                self.ip6cp.ack_sent |= a == Answer::Ack;
+            }
+            CONF_ACK if id == self.ip6cp.id => self.ip6cp.ack_rcvd = true,
+            CONF_NAK if id == self.ip6cp.id && !self.v6_up => {
+                let id = options(data).unwrap_or_default().into_iter().find(|(t, v)| *t == 1 && v.len() == 8 && *v != [0; 8]);
+                self.ifid = id.map_or_else(interface_id, |(_, v)| v.try_into().unwrap());
+                self.ipv6cp_request();
+            }
+            CONF_REJ if id == self.ip6cp.id => self.v6 = false,
+            TERM_REQ => {
+                self.send(IPV6CP, TERM_ACK, id, b"");
+                (self.v6, self.v6_up) = (false, false);
+            }
+            _ => {}
+        }
+        self.check_v6(rt)
+    }
+
+    /// Both ends agree and ppp0 is up: give it its link-local address.
+    fn check_v6(&mut self, rt: &Rtnl) -> io::Result<()> {
+        if self.v6 && !self.v6_up && self.phase == Phase::Up && self.ip6cp.ack_rcvd && self.ip6cp.ack_sent {
+            crate::ip6::enable(PPP_DEV);
+            let mut a = [0u8; 16];
+            a[..2].copy_from_slice(&[0xfe, 0x80]);
+            a[8..].copy_from_slice(&self.ifid);
+            rt.add_addr6(PPP_DEV, a.into(), 64, None)?;
+            self.v6_up = true;
+        }
+        Ok(())
+    }
+
+    /// Whether the session carries IPv6, for the DHCPv6 client on top of it.
+    pub fn ipv6_up(&self) -> bool {
+        self.v6_up
     }
 
     fn auth_failed(&mut self) {
@@ -877,6 +988,7 @@ impl Client {
         sys::log(WHO, sys::INFO, &format!("session {} up: {} peer {} mtu {mtu}", self.sid, self.ip, self.peer_ip));
         status("up");
         self.phase = Phase::Up;
+        self.check_v6(rt)?;
         self.echo_lost = 0;
         self.after(ECHO_EVERY);
         Ok(())
@@ -940,6 +1052,18 @@ mod tests {
 
         assert_eq!(ipcp_request(&[3, 6, 10, 0, 0, 1]), (Answer::Ack, Some(Ipv4Addr::new(10, 0, 0, 1))));
         assert_eq!(ipcp_request(&[2, 6, 0, 0x2d, 0x0f, 1, 3, 6, 10, 0, 0, 1]).0, Answer::Rej(vec![2, 6, 0, 0x2d, 0x0f, 1]));
+    }
+
+    #[test]
+    fn negotiates_ipv6() {
+        let ours = interface_id();
+        let req = |id: [u8; 8]| [vec![1, 10], id.to_vec()].concat();
+        assert_eq!(ipv6cp_request(&req([9; 8]), &ours), Answer::Ack);
+        for same in [ours, [0; 8]] {
+            let Answer::Nak(n) = ipv6cp_request(&req(same), &ours) else { panic!() };
+            assert!(n[..2] == [1, 10] && n[2..] != ours && n[2..] != [0; 8]);
+        }
+        assert_eq!(ipv6cp_request(&[2, 4, 0, 1], &ours), Answer::Rej(vec![2, 4, 0, 1]));
     }
 
     #[test]

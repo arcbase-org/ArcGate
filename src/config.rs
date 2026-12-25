@@ -129,6 +129,8 @@ pub struct Config {
     pub wan_dns: Vec<Ipv4Addr>,
     pub peer_dns: bool,
     pub upload_kbit: u64,
+    /// Ask the provider for IPv6.
+    pub ipv6: bool,
     pub dhcp: Option<Pool>,
     pub guest: Option<Guest>,
     pub radios: Vec<Radio>,
@@ -629,6 +631,7 @@ impl Config {
             wan_dns,
             peer_dns: opt(w, "peerdns", boolean)?.unwrap_or(true),
             upload_kbit: opt(w, "upload", |v| v.parse().ok().filter(|&v| v <= 100_000_000))?.unwrap_or(0),
+            ipv6: opt(w, "ipv6", boolean)?.unwrap_or(true),
             dhcp: pool,
             guest,
             radios,
@@ -663,6 +666,14 @@ impl Config {
         match self.wan {
             WanProto::Pppoe(_) => PPP_DEV,
             _ => &self.wan_dev,
+        }
+    }
+
+    /// Set if the way to the internet carries less than an Ethernet frame.
+    pub fn wan_mtu(&self) -> Option<u32> {
+        match &self.wan {
+            WanProto::Pppoe(p) => Some(p.mtu.into()),
+            _ => None,
         }
     }
 

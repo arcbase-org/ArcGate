@@ -232,6 +232,8 @@ const IT={
 'Session':'Sessione','Log out':'Esci','Log out everywhere':'Esci da tutti i dispositivi','Reboot router':'Riavvia il router','Reboot the router? The network will be down for about half a minute.':'Riavviare il router? La rete non sarà disponibile per circa mezzo minuto.','Rebooting. This page reconnects by itself.':'Riavvio in corso. La pagina si ricollegherà da sola.',
 'Advanced: edit configuration files':'Avanzate: modifica i file di configurazione','UCI syntax, as in OpenWrt. Checked before it is saved.':'Sintassi UCI, come in OpenWrt. Viene verificata prima del salvataggio.',
 'The router did not answer':'Il router non risponde','Connection lost, retrying…':'Connessione persa, nuovo tentativo…','Warning':'Avviso','Error':'Errore',
+'not offered by the provider':'non offerto dal provider','off':'disattivato','one address, no network':'un indirizzo, nessuna rete',
+'Use IPv6':'Usa IPv6','Asks the provider for a network of public addresses for your devices. The firewall keeps the internet from reaching them.':'Chiede al provider una rete di indirizzi pubblici per i tuoi dispositivi. Il firewall impedisce a internet di raggiungerli.',
 'Wi-Fi':'Wi-Fi','Guest network':'Rete ospiti',
 'The access points of this router.':'Gli access point di questo router.','This image was built without Wi-Fi support (use the Wi-Fi image).':'Questa immagine non include il supporto Wi-Fi (usa l\'immagine Wi-Fi).','No Wi-Fi card found.':'Nessuna scheda Wi-Fi trovata.',
 'Wi-Fi on':'Wi-Fi acceso','Country':'Paese','Two letters, e.g. IT. It decides the channels and power allowed.':'Due lettere, es. IT. Decide canali e potenza consentiti.','Two capital letters, e.g. IT':'Due lettere maiuscole, es. IT',
@@ -560,7 +562,7 @@ function overview(el){
     const w=st.wan,wif=st.interfaces.find(i=>i.role==='wan');
     const proto=(()=>{try{return doc('network').named('interface','wan')?.get('proto')||'dhcp'}catch{return'dhcp'}})();
     fill(inet,h('div',{class:'cardhead'},h('h3',{},t('Internet')),h('a',{href:'#internet',class:'small'},t('Settings'))),
-      w.ip?[h('p',{},h('span',{class:'state good'},t('Connected'))),h('dl',{class:'kv',style:'margin-top:.75rem'},st.wan_proto==='pppoe'?[h('dt',{},t('Connection')),h('dd',{},'PPPoE · '+st.wan_dev)]:null,h('dt',{},t('Public address')),h('dd',{class:'mono'},w.ip+'/'+w.prefix),h('dt',{},t('Gateway')),h('dd',{class:'mono'},w.gateway||t('none')),h('dt',{},t('DNS servers')),h('dd',{class:'mono'},w.dns.join(', ')||t('none')))]
+      w.ip?[h('p',{},h('span',{class:'state good'},t('Connected'))),h('dl',{class:'kv',style:'margin-top:.75rem'},st.wan_proto==='pppoe'?[h('dt',{},t('Connection')),h('dd',{},'PPPoE · '+st.wan_dev)]:null,h('dt',{},t('Public address')),h('dd',{class:'mono'},w.ip+'/'+w.prefix),h('dt',{},t('Gateway')),h('dd',{class:'mono'},w.gateway||t('none')),h('dt',{},t('DNS servers')),h('dd',{class:'mono'},w.dns.join(', ')||t('none')),h('dt',{},'IPv6'),st.ipv6.prefix?h('dd',{class:'mono'},st.ipv6.prefix):h('dd',{class:'dim'},!st.ipv6.enabled?t('off'):st.ipv6.addresses.length?t('one address, no network'):t('not offered by the provider')))]
       :[h('p',{},h('span',{class:proto==='none'?'state off':'state bad'},proto==='none'?t('Off'):t('Not connected'))),
         h('p',{class:'dim'},proto==='none'?t('The internet connection is turned off.'):wif&&!wif.up?t('No cable detected on {dev}. Plug the modem or the provider\'s line into that port.',{dev:wif.name})
           :st.uplink==='auth-failed'?t('The provider refused the username or password. Next attempt within a minute.')
@@ -706,6 +708,7 @@ function internet(el){
     const [peerL,peer]=sw(t('Use the provider\'s DNS servers'),t('Off: only the servers below are used.'),(w?.get('peerdns')??'1')!=='0');
     const dns=h('input',{value:(w?w.list('dns'):[]).join(' '),class:'mono',placeholder:'9.9.9.9 1.1.1.1'});
     const presets=h('div',{class:'chips'},[['Quad9','9.9.9.9'],['Cloudflare','1.1.1.1'],['Google','8.8.8.8']].map(([n,a])=>h('button',{type:'button',onclick:()=>{const l=dns.value.split(/[\s,]+/).filter(Boolean);if(!l.includes(a))l.push(a);dns.value=l.join(' ');dns.dispatchEvent(new Event('input',{bubbles:true}))}},'+ '+n+' '+a)));
+    const[v6L,v6]=sw(t('Use IPv6'),t('Asks the provider for a network of public addresses for your devices. The firewall keeps the internet from reaching them.'),!['0','off','false','no','disabled'].includes(w?.get('ipv6')||'1'));
     const up=+(w?.get('upload')||0);
     const [shapeL,shape]=sw(t('Limit upload speed (smart queue)'),t('Keeps calls and games responsive while something uploads. Set it to about 95% of your line\'s upload speed.'),up>0);
     const mbit=h('input',{type:'number',min:0.1,step:0.1,value:up?up/1000:'',inputmode:'decimal'});
@@ -716,7 +719,7 @@ function internet(el){
     f.append(h('fieldset',{},h('legend',{},t('Connection type')),seg('proto',[['dhcp',t('Automatic (DHCP)')],['pppoe','PPPoE'],['static',t('Static address')],['none',t('Off')]],proto,v=>{proto=v;show()}),h('p',{class:'hint'},t('Most providers and modems hand out an address automatically.'))),
       stat,ppp,details);
     const dnsF=field(t('Additional DNS servers'),dns,t('Separated by spaces or commas.'));dnsF.insertBefore(presets,dnsF.lastChild);
-    details.append(h('div',{class:'cols'},field(t('Internet port'),devSel,t('The port the modem is plugged into.')),field(t('VLAN ID'),vlan,t('Only if your provider requires it (many fibre lines do, e.g. 835). Leave empty otherwise.'))),peerL,dnsF,shapeL,mbitF);
+    details.append(h('div',{class:'cols'},field(t('Internet port'),devSel,t('The port the modem is plugged into.')),field(t('VLAN ID'),vlan,t('Only if your provider requires it (many fibre lines do, e.g. 835). Leave empty otherwise.'))),peerL,dnsF,v6L,shapeL,mbitF);
     show();
     pageApi.save=bad=>{
       const x=doc('network'),lc=lanCfg();let s=x.named('interface','wan');
@@ -743,7 +746,7 @@ function internet(el){
       }else for(const k of['ipaddr','netmask','gateway'])s.set(k,null);
       const l=dns.value.split(/[\s,]+/).filter(Boolean);
       if(l.some(a=>!isIP(a)))bad(dns,t('Not a valid address'));
-      s.set('dns',l).set('peerdns',peer.checked?null:'0');
+      s.set('dns',l).set('peerdns',peer.checked?null:'0').set('ipv6',v6.checked?null:'0');
       if(shape.checked){const v=parseFloat(mbit.value);if(!(v>0&&v<=100000))bad(mbit,t('Required'));else s.set('upload',String(Math.round(v*1000)))}else s.set('upload',null);
       return{network:x.toString()};
     };

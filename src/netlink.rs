@@ -4,7 +4,7 @@
 use crate::sys;
 use std::io;
 use std::mem;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 
 pub const REQ: u16 = libc::NLM_F_REQUEST as u16;
@@ -169,6 +169,9 @@ const IFLA_BR_FORWARD_DELAY: u16 = 1;
 const IFA_LOCAL: u16 = 2;
 const IFA_ADDRESS: u16 = 1;
 const IFA_BROADCAST: u16 = 4;
+const IFA_CACHEINFO: u16 = 6;
+const RTA_DST: u16 = 1;
+const RTA_PRIORITY: u16 = 6;
 const RTA_OIF: u16 = 4;
 const RTA_GATEWAY: u16 = 5;
 const TCA_KIND: u16 = 1;
@@ -249,6 +252,38 @@ impl Rtnl {
         hdr.extend(ifindex(dev)?.to_ne_bytes());
         self.call(libc::RTM_NEWADDR, CREATE | REPLACE, &hdr, |m| {
             m.attr(IFA_LOCAL, &ip.octets()).attr(IFA_ADDRESS, &peer.octets());
+        })
+    }
+
+    /// `life`: preferred and valid seconds, after which the kernel removes it.
+    pub fn add_addr6(&self, dev: &str, ip: Ipv6Addr, prefix: u8, life: Option<(u32, u32)>) -> io::Result<()> {
+        self.addr6(libc::RTM_NEWADDR, CREATE | REPLACE, dev, ip, prefix, life)
+    }
+
+    pub fn del_addr6(&self, dev: &str, ip: Ipv6Addr, prefix: u8) -> io::Result<()> {
+        self.addr6(libc::RTM_DELADDR, 0, dev, ip, prefix, None)
+    }
+
+    fn addr6(&self, ty: u16, flags: u16, dev: &str, ip: Ipv6Addr, prefix: u8, life: Option<(u32, u32)>) -> io::Result<()> {
+        let mut hdr = vec![libc::AF_INET6 as u8, prefix, 0, 0];
+        hdr.extend(ifindex(dev)?.to_ne_bytes());
+        self.call(ty, flags, &hdr, |m| {
+            m.attr(IFA_LOCAL, &ip.octets()).attr(IFA_ADDRESS, &ip.octets());
+            if let Some((preferred, valid)) = life {
+                let t: Vec<u8> = [preferred, valid, 0, 0].iter().flat_map(|v| v.to_ne_bytes()).collect();
+                m.attr(IFA_CACHEINFO, &t);
+            }
+        })
+    }
+
+    /// Add or remove a route that rejects what nothing more specific matches.
+    pub fn unreachable6(&self, net: Ipv6Addr, prefix: u8, add: bool) -> io::Result<()> {
+        // rtmsg: family, dst_len, src_len, tos, table=main, proto=boot, scope=0, type=unreachable
+        let mut hdr = vec![libc::AF_INET6 as u8, prefix, 0, 0, 254, 3, 0, 7];
+        hdr.extend(0u32.to_ne_bytes());
+        let (ty, flags) = if add { (libc::RTM_NEWROUTE, CREATE | REPLACE) } else { (libc::RTM_DELROUTE, 0) };
+        self.call(ty, flags, &hdr, |m| {
+            m.attr(RTA_DST, &net.octets()).u32(RTA_PRIORITY, 4096);
         })
     }
 

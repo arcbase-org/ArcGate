@@ -1,5 +1,5 @@
 #!/bin/busybox sh
-# First program of the Wi-Fi test image: leaves this script running in the
+# First program of the lab image: leaves this script running in the
 # background as the "laptop", then becomes the router's init.
 if [ "$1" != laptop ]; then
 	/bin/busybox mknod /dev/null c 1 3 # until the kernel's /dev is mounted
@@ -10,7 +10,7 @@ export PATH=/bin
 while [ ! -S /run/arcgate/hostapd/wlan0 ]; do sleep 1; done
 exec >/dev/ttyS0 2>&1
 mkdir -p /run/t
-say() { echo "WIFI-TEST $*"; }
+say() { echo "LAB $*"; }
 # The second radio lives in a network namespace of its own: another computer.
 unshare -n sleep 100000 &
 pc=$!
@@ -43,7 +43,7 @@ check "it really uses WPA3 (SAE)" "$(sed -n 's/^key_mgmt=//p' /run/t/status)" SA
 ip=$(lease); check "it gets a LAN address" "${ip%.*}" 192.168.1
 check "it opens the web interface" "$(web 192.168.1.1/ '<title>ArcGate')" 1
 check "it reaches the internet" "$(web 10.0.2.2:PORT/ internet-ok)" 1
-say "station-online"; sleep 4
+say "status-please"; sleep 4
 leave
 join "Casa mia" 'key_mgmt=WPA-PSK
  psk="correct horse #1"'; check "WPA2 client joins the same name" $? 0
@@ -63,5 +63,11 @@ on ping -c1 -W2 192.168.50.1 >/dev/null 2>&1; check "guest can ping the gateway"
 ip addr add 192.168.1.77/32 dev lo
 on nslookup arcgate.lan 192.168.50.1 2>&1 | grep -q "192.168.1.1"; check "guest DNS does not reveal local names" $? 1
 check "guests are isolated from each other" "$(cat /sys/class/net/br-guest/brif/wlan0-1/isolated)" 1
+leave
+
+say apply-please; sleep 8
+join "Casa mia" 'key_mgmt=SAE
+ psk="correct horse #1"
+ ieee80211w=2'; check "the access point is back after an apply" $? 0
 leave
 say done

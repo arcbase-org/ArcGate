@@ -10,7 +10,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 const WHO: &str = "init";
-pub const SERVICES: [&str; 8] = ["netd", "dhcpd", "dnsd", "httpd", "timed", "wlan", SCREEN, SERIAL];
+pub const SERVICES: [&str; 9] = ["netd", "dhcpd", "rad", "dnsd", "httpd", "timed", "wlan", SCREEN, SERIAL];
 /// Interactive sessions; they survive an `apply`.
 const SCREEN: &str = "screen";
 const SERIAL: &str = "serial";

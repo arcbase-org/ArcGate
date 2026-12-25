@@ -15,5 +15,7 @@ config interface 'wan'
 	# option gateway '203.0.113.1'
 	# list dns '9.9.9.9'
 	# option peerdns '0'
+	# IPv6 is used if the provider offers it.
+	# option ipv6 '0'
 	# Upload shaping with CAKE, in kbit/s. Set to ~95% of the line rate.
 	# option upload '19000'

@@ -6,7 +6,7 @@
 use crate::config::{Config, Vlan, WanProto};
 use crate::netlink::{Rtnl, Socket};
 use crate::wan::{self, Client, WanState};
-use crate::{nft, pppoe, sys};
+use crate::{ip6, nft, pppoe, sys};
 use std::fs;
 use std::io;
 use std::os::fd::RawFd;
@@ -62,7 +62,7 @@ fn spread_rx(dev: &str) {
 /// Whatever obtains the WAN address.
 enum Uplink {
     Dhcp(Client),
-    Pppoe(pppoe::Client),
+    Pppoe(Box<pppoe::Client>),
 }
 
 impl Uplink {
@@ -114,6 +114,7 @@ struct Net {
     guest_ports: Vec<String>,
     wan: bool,
     uplink: Option<Uplink>,
+    v6: Option<ip6::Client>,
     carrier: bool,
 }
 
@@ -207,7 +208,7 @@ impl Net {
             let _ = fs::remove_file(pppoe::STATUS_FILE);
             match &c.wan {
                 WanProto::Dhcp => self.uplink = Some(Uplink::Dhcp(Client::new(dev)?)),
-                WanProto::Pppoe(p) => self.uplink = Some(Uplink::Pppoe(pppoe::Client::new(dev, p.clone())?)),
+                WanProto::Pppoe(p) => self.uplink = Some(Uplink::Pppoe(Box::new(pppoe::Client::new(dev, p.clone(), c.ipv6)?))),
                 WanProto::Static { ip, prefix, gateway } => {
                     let dns = wan::dns_servers(c, vec![]);
                     wan::apply_state(&self.rt, dev, &WanState { ip: Some(*ip), prefix: *prefix, gateway: Some(*gateway), dns })?;
@@ -228,11 +229,33 @@ impl Net {
         Ok(())
     }
 
+    /// The DHCPv6 client follows the interface that carries IP.
+    fn sync_v6(&mut self) -> io::Result<()> {
+        let c = &self.c;
+        let ready = match &self.uplink {
+            _ if !self.wan || !c.ipv6 || !ip6::supported() => false,
+            Some(Uplink::Pppoe(p)) => p.ipv6_up(),
+            _ => true,
+        };
+        match (&self.v6, ready) {
+            (None, true) => self.v6 = Some(ip6::Client::new(c.wan_iface(), c.nic_of(&c.wan_dev))?),
+            (Some(_), false) => {
+                self.v6 = None;
+                ip6::clear(&self.rt)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn poll_carrier(&mut self) {
         let up = sys::read_trim(format!("/sys/class/net/{}/carrier", self.c.nic_of(&self.c.wan_dev))).as_deref() == Some("1");
         if up && !self.carrier {
             if let Some(u) = &mut self.uplink {
                 u.link_up();
+            }
+            if let Some(v) = &mut self.v6 {
+                v.link_up();
             }
         }
         self.carrier = up;
@@ -248,16 +271,19 @@ pub fn run() -> io::Result<()> {
     // Closed by default until `sync` has classified the interfaces.
     nft::apply(&c, &[])?;
     tune_kernel();
+    ip6::prepare();
 
     let rt = Rtnl::open()?;
     rt.set_up("lo")?;
     rt.create_bridge(sys::BRIDGE)?;
+    ip6::enable(sys::BRIDGE);
     rt.set_up(sys::BRIDGE)?;
     rt.flush_addrs(sys::BRIDGE)?;
     rt.add_addr(sys::BRIDGE, c.lan_ip, c.lan_prefix)?;
     match &c.guest {
         Some(g) => {
             rt.create_bridge(sys::GUEST_BRIDGE)?;
+            ip6::enable(sys::GUEST_BRIDGE);
             rt.set_up(sys::GUEST_BRIDGE)?;
             rt.flush_addrs(sys::GUEST_BRIDGE)?;
             rt.add_addr(sys::GUEST_BRIDGE, g.ip, g.prefix)?;
@@ -283,8 +309,12 @@ pub fn run() -> io::Result<()> {
         rt.flush_addrs(n)?;
         let _ = rt.clear_qdisc(n);
     }
-    let mut net = Net { c, rt, ports: vec![], guest_ports: vec![], wan: false, uplink: None, carrier: false };
+    let mut net = Net { c, rt, ports: vec![], guest_ports: vec![], wan: false, uplink: None, v6: None, carrier: false };
     net.sync()?;
+    net.sync_v6()?;
+    if !net.wan || !net.c.ipv6 {
+        ip6::clear(&net.rt)?;
+    }
     net.poll_carrier();
     sysctl("net/ipv4/ip_forward", "1");
     fs::write(format!("{}/net.ready", sys::RUN), "")?;
@@ -292,13 +322,16 @@ pub fn run() -> io::Result<()> {
     let mut buf = vec![0u8; 32768];
     loop {
         let mut fds = vec![events.fd()];
-        let mut timeout = -1;
+        let mut timeout = i32::MAX;
+        // No carrier, nothing to transmit: sleep until the link event.
         if let Some(u) = &net.uplink {
             fds.extend(u.fds());
-            // No carrier, nothing to transmit: sleep until the link event.
-            if net.carrier {
-                timeout = u.timeout_ms();
-            }
+            timeout = timeout.min(if net.carrier { u.timeout_ms() } else { i32::MAX });
+        }
+        let v6_at = fds.len();
+        if let Some(v) = &net.v6 {
+            fds.push(v.fd());
+            timeout = timeout.min(if net.carrier { v.timeout_ms() } else { i32::MAX });
         }
         let ready = sys::poll(&fds, timeout)?;
         if ready[0] {
@@ -307,12 +340,21 @@ pub fn run() -> io::Result<()> {
             net.sync()?;
             net.poll_carrier();
         }
-        let Net { c, rt, uplink, carrier, .. } = &mut net;
+        let Net { c, rt, uplink, v6, carrier, .. } = &mut net;
         if let Some(u) = uplink {
-            u.receive(&ready[1..], c, rt)?;
+            u.receive(&ready[1..v6_at], c, rt)?;
             if *carrier {
                 u.tick(c, rt)?;
             }
         }
+        if let Some(v) = v6 {
+            if ready.get(v6_at) == Some(&true) {
+                v.receive(c, rt)?;
+            }
+            if *carrier {
+                v.tick(rt)?;
+            }
+        }
+        net.sync_v6()?;
     }
 }

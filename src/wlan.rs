@@ -216,6 +216,8 @@ impl Ap {
         // hostapd must not outlive us, however we end.
         unsafe {
             cmd.pre_exec(|| {
+                // We block SIGTERM to collect it, and children inherit that.
+                sys::unblock_signals();
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
                 Ok(())
             });

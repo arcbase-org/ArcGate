@@ -3,7 +3,7 @@
 use crate::config::{fmt_mac, Config, FILES};
 use crate::uci::{Doc, Value};
 use crate::wan::WanState;
-use crate::{dhcpd, http, monitor, sys, wlan};
+use crate::{dhcpd, http, ip6, monitor, sys, wlan};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::os::fd::AsRawFd;
@@ -99,6 +99,12 @@ fn status() {
     match w.ip {
         Some(ip) => println!("wan   {ip}/{} via {}  dns {:?}", w.prefix, w.gateway.map(|g| g.to_string()).unwrap_or_default(), w.dns),
         None => println!("wan   down  {}", sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default()),
+    }
+    if c.ipv6 && ip6::supported() {
+        match ip6::State::read().prefix {
+            Some((p, l)) => println!("ipv6  {p}/{l} for the local networks"),
+            None => println!("ipv6  no prefix from the provider"),
+        }
     }
     println!("conns {}/{}", num("/proc/sys/net/netfilter/nf_conntrack_count"), num("/proc/sys/net/netfilter/nf_conntrack_max"));
     for l in fs::read_to_string("/proc/meminfo").unwrap_or_default().lines().take(3) {

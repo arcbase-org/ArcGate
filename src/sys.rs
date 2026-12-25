@@ -4,7 +4,7 @@ use std::ffi::CString;
 use std::fs;
 use std::io::{self, Write};
 use std::mem;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 
@@ -106,6 +106,36 @@ pub fn listen4(ty: i32, ip: Ipv4Addr, port: u16, dev: Option<&str>) -> io::Resul
         cvt(unsafe { libc::listen(fd, 64) })?;
     }
     Ok(s)
+}
+
+/// Bound IPv6 socket on one interface, for IPv6 only.
+pub fn listen6(ty: i32, port: u16, dev: &str) -> io::Result<OwnedFd> {
+    let s = socket(libc::AF_INET6, ty, 0)?;
+    let fd = s.as_raw_fd();
+    setsockopt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, &1i32)?;
+    setsockopt(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, &1i32)?;
+    bind_to_device(fd, dev)?;
+    let a = addr6(Ipv6Addr::UNSPECIFIED, port, 0);
+    cvt(unsafe { libc::bind(fd, (&raw const a).cast(), mem::size_of_val(&a) as u32) })?;
+    if ty & 0xf == libc::SOCK_STREAM {
+        cvt(unsafe { libc::listen(fd, 64) })?;
+    }
+    Ok(s)
+}
+
+fn addr6(ip: Ipv6Addr, port: u16, scope: u32) -> libc::sockaddr_in6 {
+    let mut a: libc::sockaddr_in6 = unsafe { mem::zeroed() };
+    a.sin6_family = libc::AF_INET6 as u16;
+    a.sin6_port = port.to_be();
+    a.sin6_addr.s6_addr = ip.octets();
+    a.sin6_scope_id = scope;
+    a
+}
+
+/// Send a datagram to a (link-local) address on interface `ifindex`.
+pub fn send6(fd: RawFd, data: &[u8], to: Ipv6Addr, port: u16, ifindex: u32) -> io::Result<()> {
+    let a = addr6(to, port, ifindex);
+    cvt_len(unsafe { libc::sendto(fd, data.as_ptr().cast(), data.len(), 0, (&raw const a).cast(), mem::size_of_val(&a) as u32) }).map(drop)
 }
 
 fn ll_addr(ifindex: u32) -> libc::sockaddr_ll {

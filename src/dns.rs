@@ -448,6 +448,8 @@ struct Server {
     zone: Arc<RwLock<Zone>>,
     cache: Cache,
     listen: Vec<UdpSocket>,
+    /// For each listening socket, whether it serves the guest network.
+    guest: Vec<bool>,
     ep: Epoll,
     pending: HashMap<RawFd, Pending>,
     /// Question key -> socket already asking it.
@@ -490,7 +492,7 @@ impl Server {
         };
         let w = Waiter { via, from, head: b[..q.qend].to_vec(), max_udp: q.max_udp };
         let zone = self.zone.read().unwrap();
-        let local = if via == GUEST_SOCKET { zone.answer_guest(b, &q) } else { zone.answer(b, &q) };
+        let local = if self.guest[via] { zone.answer_guest(b, &q) } else { zone.answer(b, &q) };
         if let Some(r) = local {
             return drop(self.listen[via].send_to(&r, from));
         }
@@ -576,19 +578,27 @@ impl Server {
     }
 }
 
-/// Index of the guest network's listening socket, after the LAN and loopback.
-const GUEST_SOCKET: usize = 2;
-
 pub fn run() -> io::Result<()> {
     let c = Config::load_or_default("dnsd");
     let any = Ipv4Addr::UNSPECIFIED;
-    let mut devs = vec![sys::BRIDGE, "lo"];
+    // Every listening socket, and whether guests are behind it.
+    let mut devs = vec![(sys::BRIDGE, false), ("lo", false)];
     if c.guest.is_some() {
-        devs.push(sys::GUEST_BRIDGE); // at GUEST_SOCKET
+        devs.push((sys::GUEST_BRIDGE, true));
     }
-    let bind = |ty| devs.iter().map(|d| sys::listen4(ty, any, 53, Some(d))).collect::<io::Result<Vec<OwnedFd>>>();
-    let listen: Vec<UdpSocket> = bind(libc::SOCK_DGRAM)?.into_iter().map(UdpSocket::from).collect();
-    let tcp: Vec<TcpListener> = bind(libc::SOCK_STREAM)?.into_iter().map(TcpListener::from).collect();
+    let v6 = fs::exists("/proc/net/if_inet6")?;
+    let bind = |ty| -> io::Result<Vec<(OwnedFd, bool)>> {
+        let mut v = Vec::new();
+        for &(d, guest) in &devs {
+            v.push((sys::listen4(ty, any, 53, Some(d))?, guest));
+            if v6 && d != "lo" {
+                v.push((sys::listen6(ty, 53, d)?, guest));
+            }
+        }
+        Ok(v)
+    };
+    let (listen, guest): (Vec<UdpSocket>, Vec<bool>) = bind(libc::SOCK_DGRAM)?.into_iter().map(|(s, g)| (UdpSocket::from(s), g)).unzip();
+    let tcp: Vec<(TcpListener, bool)> = bind(libc::SOCK_STREAM)?.into_iter().map(|(s, g)| (TcpListener::from(s), g)).collect();
 
     let mut zone = Zone::new(c);
     zone.load_blocklist(&fs::read_to_string(format!("{}/blocklist", sys::CONF)).unwrap_or_default());
@@ -600,9 +610,9 @@ pub fn run() -> io::Result<()> {
     sys::drop_privileges()?;
 
     let zone = Arc::new(RwLock::new(zone));
-    for (i, l) in tcp.into_iter().enumerate() {
+    for (l, guest) in tcp {
         let z = zone.clone();
-        std::thread::Builder::new().stack_size(64 << 10).spawn(move || tcp_server(l, z, i == GUEST_SOCKET))?;
+        std::thread::Builder::new().stack_size(64 << 10).spawn(move || tcp_server(l, z, guest))?;
     }
 
     let ep = Epoll::new()?;
@@ -611,7 +621,8 @@ pub fn run() -> io::Result<()> {
         ep.add(s.as_raw_fd())?;
     }
     let entries = zone.read().unwrap().c.dns_cache;
-    let mut s = Server { zone, cache: Cache::new(entries), listen, ep, pending: HashMap::new(), asking: HashMap::new(), out: Vec::new() };
+    let mut s =
+        Server { zone, cache: Cache::new(entries), listen, guest, ep, pending: HashMap::new(), asking: HashMap::new(), out: Vec::new() };
 
     let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
     let mut buf = vec![0u8; 65536];

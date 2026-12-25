@@ -20,6 +20,7 @@ not make it your only router.
 | Firewall | nf_tables programmed directly over netlink; atomic replacement, default deny, NAT, port forwards |
 | Fast path | established TCP/UDP flows bypass the forwarding path (`flowtable`), RPS across cores, optional CAKE upload shaping |
 | WAN | DHCP client, static address or PPPoE (PAP, CHAP-MD5), on a port or on a VLAN of it |
+| IPv6 | prefix delegation (DHCPv6), also over PPPoE; addresses for LAN and guests by router advertisement; default-deny firewall |
 | LAN | bridge of untagged and VLAN-tagged ports, DHCP server with static hosts and persistent leases |
 | Guests | separate network that reaches the internet and nothing else, on ports, VLANs or Wi-Fi |
 | Wi-Fi | access point with WPA2/WPA3, up to four names per radio (`make image-wifi`) |
@@ -30,7 +31,7 @@ not make it your only router.
 
 ## What it does not do (yet)
 
-- **IPv6** — not compiled in, so nothing leaks around the firewall either
+- IPv6 on a WAN without IPv4 (DS-Lite, MAP-E, 464XLAT), and opening ports to devices over IPv6
 - VPN, SSH, HTTPS for the web interface
 - More than two local networks: there is the LAN and one guest network
 - Packages, and in-place upgrades (replace `EFI/BOOT/BOOTX64.EFI` on the boot partition)
@@ -135,6 +136,18 @@ the web overview, say whether the server is missing or refused the login. The
 password is stored in clear text in `network`, as on OpenWrt: PAP and CHAP both
 need it.
 
+## IPv6
+
+On by default (`option ipv6 '0'` in `config interface 'wan'` turns it off). The
+router asks the provider for a prefix with DHCPv6, gives the first /64 to the LAN
+and the next to the guest network, and announces them; devices choose their own
+addresses. Nobody can connect to them from the internet: the firewall has the
+same default-deny policy as for IPv4, only without NAT.
+
+`status` shows the prefix. If a provider delegates only a /64, guests stay on
+IPv4. When the provider changes the prefix, devices are told to stop using the
+old one. Port forwards and open ports concern IPv4 only.
+
 ## Guest network and Wi-Fi
 
 In `network`, `dhcp` and `wireless`, as in OpenWrt:
@@ -207,6 +220,7 @@ with a keyboard or serial cable on the router has full control, as on OpenWrt.
 
 ```sh
 make test-wifi      # Wi-Fi and guest network with simulated radios, in QEMU
+make test-ipv6      # IPv6, plain and over PPPoE, with a simulated provider
 make test-bios      # boots from a legacy BIOS and installs to a second disk
 make test           # unit tests, including mutated DNS and DHCP packets
 sudo make test-nft  # loads the real ruleset into a throwaway network namespace
@@ -225,8 +239,9 @@ but fail and restart independently.
 
 | Service | Source | Role |
 |---|---|---|
-| `netd` | `netd.rs` `wan.rs` `pppoe.rs` `nft.rs` `netlink.rs` | interfaces, VLANs, firewall, DHCP and PPPoE client |
+| `netd` | `netd.rs` `wan.rs` `pppoe.rs` `ip6.rs` `nft.rs` `netlink.rs` | interfaces, VLANs, firewall, DHCP, DHCPv6 and PPPoE client |
 | `dhcpd` | `dhcpd.rs` `dhcp.rs` | DHCP server |
+| `rad` | `rad.rs` | IPv6 router advertisements, runs as `nobody` |
 | `dnsd` | `dns.rs` | DNS, runs as `nobody` |
 | `httpd` | `http.rs` `web/index.html` | web interface and API (`tests/ui.js` drives it in a browser) |
 | `timed` | `timed.rs` | clock |

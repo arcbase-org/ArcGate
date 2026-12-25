@@ -2,7 +2,7 @@
 
 use crate::config::{self, fmt_mac, Config};
 use crate::wan::WanState;
-use crate::{dhcpd, monitor, sys, wlan};
+use crate::{dhcpd, ip6, monitor, sys, wlan};
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -161,8 +161,8 @@ fn parse_bundle(body: &str) -> Result<Vec<(&str, &str)>, String> {
     Ok(out)
 }
 
-/// `"guest":...,"wifi":...` for the status page.
-fn guest_and_wifi(c: &Config, now: u64) -> String {
+/// `"ipv6":...,"guest":...,"wifi":...` for the status page.
+fn networks(c: &Config, now: u64) -> String {
     let guest = c.guest.as_ref().map_or("null".into(), |g| {
         let l: Vec<_> = dhcpd::active_guests()
             .iter()
@@ -191,8 +191,14 @@ fn guest_and_wifi(c: &Config, now: u64) -> String {
             format!("{{\"name\":{n},\"phy\":{p},\"state\":{s},\"channel\":{},\"stations\":[{}]}}", r.channel, st.join(","))
         })
         .collect();
+    let st = ip6::State::read();
+    let prefix = st.prefix.map_or("null".into(), |(p, l)| format!("\"{p}/{l}\""));
+    let nets: Vec<_> = st.nets.iter().map(|n| format!("{{\"guest\":{},\"prefix\":\"{}/64\"}}", n.guest, n.prefix)).collect();
+    let addrs: Vec<_> = ip6::addresses(c.wan_iface()).iter().map(|(a, _)| format!("\"{a}\"")).collect();
+    let (on, nets, addrs) = (c.ipv6 && ip6::supported(), nets.join(","), addrs.join(","));
+    let v6 = format!("\"ipv6\":{{\"enabled\":{on},\"prefix\":{prefix},\"nets\":[{nets}],\"addresses\":[{addrs}]}}");
     format!(
-        "\"guest\":{guest},\"wifi\":{{\"supported\":{},\"phys\":[{}],\"radios\":[{}]}}",
+        "{v6},\"guest\":{guest},\"wifi\":{{\"supported\":{},\"phys\":[{}],\"radios\":[{}]}}",
         wlan::supported(),
         phys.join(","),
         radios.join(",")
@@ -279,7 +285,7 @@ pub fn status_json() -> String {
         json_str(&c.wan_dev),
         // What the PPPoE client is doing: searching, connecting, auth-failed, up.
         json_str(sys::read_trim(crate::pppoe::STATUS_FILE).unwrap_or_default().split(' ').nth(1).unwrap_or("")),
-        guest_and_wifi(&c, now),
+        networks(&c, now),
     )
 }
 

@@ -1,7 +1,7 @@
 TARGET := x86_64-unknown-linux-gnu
 BIN    := target/$(TARGET)/release/arcgate
 
-.PHONY: all bin kernel image kernel-serial image-serial image-wifi test test-nft test-vm test-vm-serial test-wifi test-bios clean
+.PHONY: all bin kernel image kernel-serial image-serial image-wifi test test-nft test-vm test-vm-serial test-wifi test-ipv6 test-bios clean
 all: image
 
 bin:
@@ -30,9 +30,11 @@ test-vm:
 	python3 -I tests/vm.py
 test-vm-serial:
 	python3 -I tests/vm.py build/arcgate-serial.img
-# Wi-Fi and the guest network, with simulated radios inside QEMU.
+# Wi-Fi with simulated radios, and IPv6 with a simulated provider, inside QEMU.
 test-wifi:
-	python3 -I tests/wifi.py
+	python3 -I tests/lab.py wifi
+test-ipv6:
+	python3 -I tests/lab.py ipv6
 # Boots from a legacy BIOS, installs itself to an empty disk, boots that one.
 test-bios:
 	python3 -I tests/bios.py

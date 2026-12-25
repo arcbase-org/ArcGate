@@ -11,11 +11,13 @@ mod dns;
 mod http;
 mod init;
 mod install;
+mod ip6;
 mod monitor;
 mod netd;
 mod netlink;
 mod nft;
 mod pppoe;
+mod rad;
 mod sys;
 mod timed;
 mod uci;
@@ -33,6 +35,7 @@ fn main() {
         Some("dnsd") => dns::run(),
         Some("httpd") => http::run(),
         Some("timed") => timed::run(),
+        Some("rad") => rad::run(),
         Some("wlan") => wlan::run(),
         Some("screen") => console::run("/dev/tty1"),
         Some("serial") => console::run(&console::serial_device()),
